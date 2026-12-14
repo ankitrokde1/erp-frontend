@@ -11,7 +11,7 @@ export function ResetPasswordPage() {
   const navigate = useNavigate();
   const { showToast } = useToast();
 
-  const [token, setToken] = useState(searchParams.get('token') || '');
+  const token = searchParams.get('token')?.trim() || '';
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -24,9 +24,13 @@ export function ResetPasswordPage() {
       setErrorMsg('Passwords do not match');
       return;
     }
+    if (!token) {
+      setErrorMsg('Reset token is missing or invalid');
+      return;
+    }
     setSubmitting(true);
     try {
-      await authApi.resetPassword({ token: token.trim(), newPassword });
+      await authApi.resetPassword({ token, newPassword });
       showToast('Password reset successful. Please sign in.', 'success');
       navigate('/login');
     } catch (err) {
@@ -44,7 +48,7 @@ export function ResetPasswordPage() {
           <h1 className="text-xl font-bold text-slate-900">Reset Password</h1>
         </div>
         <p className="text-sm text-slate-500">
-          Set a new password (8 to 64 characters) using your recovery token.
+          Set a new password (8 to 64 characters).
         </p>
 
         {errorMsg && (
@@ -54,17 +58,6 @@ export function ResetPasswordPage() {
         )}
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-          <div>
-            <label className="label-text">Reset Token</label>
-            <input
-              type="text"
-              required
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder="Paste token from email"
-              className="input-field font-mono text-xs"
-            />
-          </div>
           <div>
             <label className="label-text">New Password</label>
             <input
