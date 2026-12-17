@@ -30,10 +30,6 @@ export function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { showToast } = useToast();
-
-  const [token, setToken] = useState(searchParams.get('token') || '');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const {
@@ -51,13 +47,11 @@ export function ResetPasswordPage() {
 
   const onSubmit = async (values: ResetFormValues) => {
     setErrorMsg(null);
-    if (newPassword !== confirmPassword) {
-      setErrorMsg('Passwords do not match');
-      return;
-    }
-    setSubmitting(true);
     try {
-      await authApi.resetPassword({ token: token.trim(), newPassword });
+      await authApi.resetPassword({
+        token: values.token.trim(),
+        newPassword: values.newPassword,
+      });
       showToast('Password reset successful. Please sign in.', 'success');
       navigate('/login');
     } catch (err) {
@@ -73,7 +67,7 @@ export function ResetPasswordPage() {
           <h1 className="text-xl font-bold text-slate-900">Reset Password</h1>
         </div>
         <p className="text-sm text-slate-500">
-          Set a new password (8 to 64 characters).
+          Set a new password (8 to 64 characters) using your recovery token.
         </p>
 
         {errorMsg && (
@@ -85,20 +79,17 @@ export function ResetPasswordPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-          <div>
-            <label className="label-text">Reset Token</label>
+        <form onSubmit={handleSubmit(onSubmit)} noValidate className="mt-5 space-y-4">
+          <FormField label="Reset Token" required error={errors.token?.message}>
             <input
               type="text"
-              required
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
               placeholder="Paste token from email"
+              {...register('token')}
               className="input-field font-mono text-xs"
             />
-          </div>
-          <div>
-            <label className="label-text">New Password</label>
+          </FormField>
+
+          <FormField label="New Password" required error={errors.newPassword?.message}>
             <input
               type="password"
               autoComplete="new-password"
