@@ -1,43 +1,63 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, ExternalLink, FileCheck, Megaphone, Pin, Plus, Search, Trash2 } from 'lucide-react';
+import { CheckCircle2, ExternalLink, FileCheck, Megaphone, Pin, Plus, Trash2 } from 'lucide-react';
 import { hrApi, type AnnouncementPayload, type HrDocumentPayload } from '../../api/hr.api';
 import { adminApi } from '../../api/admin.api';
-import { useAuth } from '../../context/AuthContext';
-import { useToast } from '../../components/ui/Toast';
+import {
+  ANNOUNCEMENT_CATEGORIES,
+  HR_DOCUMENT_TYPES,
+  formatEnumLabel,
+} from '../../constants/enums';
+import { useAuth } from '../../context/authContextValue';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { ErrorAlert } from '../../components/ui/ErrorAlert';
 import { FilterMenu } from '../../components/ui/FilterMenu';
+import { FormField } from '../../components/ui/FormField';
 import { Modal } from '../../components/ui/Modal';
-import { Spinner } from '../../components/ui/Spinner';
-import type { AnnouncementCategory, HrDocumentType } from '../../types/erp';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { Pagination } from '../../components/ui/Pagination';
+import { SkeletonBlock, SkeletonTable } from '../../components/ui/Skeleton';
+import { TabBar } from '../../components/ui/TabBar';
+import { useToast } from '../../context/toastContextValue';
+import { Toolbar } from '../../components/ui/Toolbar';
+import type {
+  AnnouncementCategory,
+  AnnouncementResponse,
+  HrDocumentResponse,
+  HrDocumentType,
+} from '../../types/erp';
 import { formatDateTime, parseApiError } from '../../utils/format';
-
-const CATEGORIES: AnnouncementCategory[] = ['GENERAL', 'POLICY', 'EVENT', 'URGENT'];
-const DOC_TYPES: HrDocumentType[] = [
-  'OFFER_LETTER',
-  'ID_PROOF',
-  'PAN_CARD',
-  'EXPERIENCE_LETTER',
-  'ONBOARDING_DOC',
-  'OTHER',
-];
+import { fetchAllPages } from '../../utils/pagination';
 
 export function HrDeskPage() {
   const { hasPermission } = useAuth();
   const { showToast } = useToast();
   const qc = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const canManageHr = hasPermission('HR_MANAGE');
   const canReadUsers = hasPermission('USER_READ');
 
   const [tab, setTab] = useState<'announcements' | 'my-docs' | 'all-docs'>('announcements');
+  const [allDocsPage, setAllDocsPage] = useState(0);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [docTypeFilter, setDocTypeFilter] = useState('');
   const [verifiedFilter, setVerifiedFilter] = useState('');
 
-  const [annOpen, setAnnOpen] = useState(false);
+  const [annOpen, setAnnOpen] = useState(
+    () => canManageHr && searchParams.get('action') === 'announce',
+  );
+  const [annFieldErrors, setAnnFieldErrors] = useState<Record<string, string>>({});
+
+  const closeAnnModal = () => {
+    setAnnOpen(false);
+    if (searchParams.has('action')) setSearchParams({}, { replace: true });
+  };
   const [annForm, setAnnForm] = useState<AnnouncementPayload>({
     title: '',
     category: 'GENERAL',
@@ -46,6 +66,7 @@ export function HrDeskPage() {
   });
 
   const [docOpen, setDocOpen] = useState(false);
+  const [docFieldErrors, setDocFieldErrors] = useState<Record<string, string>>({});
   const [docForm, setDocForm] = useState<HrDocumentPayload>({
     docType: 'ID_PROOF',
     title: '',
@@ -53,6 +74,10 @@ export function HrDeskPage() {
     referenceCode: '',
     notes: '',
   });
+
+  const [deleteAnnTarget, setDeleteAnnTarget] = useState<AnnouncementResponse | null>(null);
+  const [deleteDocTarget, setDeleteDocTarget] = useState<HrDocumentResponse | null>(null);
+  const [verifyDocTarget, setVerifyDocTarget] = useState<HrDocumentResponse | null>(null);
 
   const annQuery = useQuery({
     queryKey: ['hr', 'announcements'],
@@ -66,14 +91,14 @@ export function HrDeskPage() {
   });
 
   const allDocsQuery = useQuery({
-    queryKey: ['hr', 'documents', 'all'],
-    queryFn: () => hrApi.listAllDocuments({ page: 0, size: 50 }),
+    queryKey: ['hr', 'documents', 'all', allDocsPage],
+    queryFn: () => hrApi.listAllDocuments({ page: allDocsPage, size: 30 }),
     enabled: tab === 'all-docs' && canManageHr,
   });
 
   const usersQuery = useQuery({
-    queryKey: ['users', 'for-hr-docs'],
-    queryFn: () => adminApi.listUsers({ page: 0, size: 100 }),
+    queryKey: ['users', 'all-options'],
+    queryFn: () => fetchAllPages((p, s) => adminApi.listUsers({ page: p, size: s })),
     enabled: docOpen && canManageHr && canReadUsers,
   });
 
@@ -82,9 +107,14 @@ export function HrDeskPage() {
     onSuccess: () => {
       showToast('Announcement published', 'success');
       qc.invalidateQueries({ queryKey: ['hr', 'announcements'] });
-      setAnnOpen(false);
+      setAnnFieldErrors({});
+      closeAnnModal();
     },
-    onError: (err) => showToast(parseApiError(err).message, 'error'),
+    onError: (err) => {
+      const parsed = parseApiError(err);
+      if (parsed.fieldErrors) setAnnFieldErrors(parsed.fieldErrors);
+      showToast(parsed.message, 'error');
+    },
   });
 
   const deleteAnnMutation = useMutation({
@@ -92,6 +122,7 @@ export function HrDeskPage() {
     onSuccess: () => {
       showToast('Announcement removed', 'success');
       qc.invalidateQueries({ queryKey: ['hr', 'announcements'] });
+      setDeleteAnnTarget(null);
     },
     onError: (err) => showToast(parseApiError(err).message, 'error'),
   });
@@ -101,9 +132,14 @@ export function HrDeskPage() {
     onSuccess: () => {
       showToast('Document saved', 'success');
       qc.invalidateQueries({ queryKey: ['hr', 'documents'] });
+      setDocFieldErrors({});
       setDocOpen(false);
     },
-    onError: (err) => showToast(parseApiError(err).message, 'error'),
+    onError: (err) => {
+      const parsed = parseApiError(err);
+      if (parsed.fieldErrors) setDocFieldErrors(parsed.fieldErrors);
+      showToast(parsed.message, 'error');
+    },
   });
 
   const verifyDocMutation = useMutation({
@@ -111,6 +147,7 @@ export function HrDeskPage() {
     onSuccess: () => {
       showToast('Document verified', 'success');
       qc.invalidateQueries({ queryKey: ['hr', 'documents'] });
+      setVerifyDocTarget(null);
     },
     onError: (err) => showToast(parseApiError(err).message, 'error'),
   });
@@ -120,6 +157,7 @@ export function HrDeskPage() {
     onSuccess: () => {
       showToast('Document removed', 'success');
       qc.invalidateQueries({ queryKey: ['hr', 'documents'] });
+      setDeleteDocTarget(null);
     },
     onError: (err) => showToast(parseApiError(err).message, 'error'),
   });
@@ -140,279 +178,334 @@ export function HrDeskPage() {
     if (verifiedFilter === 'PENDING' && d.verified) return false;
     if (search.trim()) {
       const q = search.trim().toLowerCase();
-      const hay = `${d.title} ${d.employeeCode} ${d.employeeName} ${d.referenceCode || ''}`.toLowerCase();
+      const hay =
+        `${d.title} ${d.employeeCode} ${d.employeeName} ${d.referenceCode || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
 
+  const docsQuery = tab === 'my-docs' ? myDocsQuery : allDocsQuery;
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">HR Desk & Documents</h1>
-          <p className="text-sm text-slate-500">Company announcements, HR policies, and onboarding/KYC document verification.</p>
-        </div>
-        <div className="flex gap-2">
-          {tab === 'announcements' && canManageHr && (
-            <Button
-              onClick={() => {
-                setAnnForm({ title: '', category: 'GENERAL', content: '', pinned: false });
-                setAnnOpen(true);
-              }}
-            >
-              <Megaphone className="h-4 w-4" />
-              Publish Notice
-            </Button>
-          )}
-          {tab !== 'announcements' && (
-            <Button
-              onClick={() => {
-                setDocForm({ docType: 'ID_PROOF', title: '', documentUrl: '', referenceCode: '', notes: '' });
-                setDocOpen(true);
-              }}
-            >
-              <Plus className="h-4 w-4" />
-              Add Document
-            </Button>
-          )}
-        </div>
-      </div>
+      <PageHeader
+        title="HR Desk & Documents"
+        subtitle="Company announcements, HR policies, and onboarding/KYC document verification."
+        actions={
+          <>
+            {tab === 'announcements' && canManageHr && (
+              <Button
+                onClick={() => {
+                  setAnnFieldErrors({});
+                  setAnnForm({ title: '', category: 'GENERAL', content: '', pinned: false });
+                  setAnnOpen(true);
+                }}
+              >
+                <Megaphone className="h-4 w-4" />
+                Publish Notice
+              </Button>
+            )}
+            {tab !== 'announcements' && (
+              <Button
+                onClick={() => {
+                  setDocFieldErrors({});
+                  setDocForm({
+                    docType: 'ID_PROOF',
+                    title: '',
+                    documentUrl: '',
+                    referenceCode: '',
+                    notes: '',
+                  });
+                  setDocOpen(true);
+                }}
+              >
+                <Plus className="h-4 w-4" />
+                Add Document
+              </Button>
+            )}
+          </>
+        }
+      />
 
-      <div className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
-        <button
-          type="button"
-          onClick={() => setTab('announcements')}
-          className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
-            tab === 'announcements' ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          Announcements & Policies
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('my-docs')}
-          className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
-            tab === 'my-docs' ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          My Documents
-        </button>
-        {canManageHr && (
-          <button
-            type="button"
-            onClick={() => setTab('all-docs')}
-            className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
-              tab === 'all-docs' ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            Employee Verification Queue
-          </button>
-        )}
-      </div>
+      <TabBar
+        tabs={[
+          { key: 'announcements', label: 'Announcements & Policies' },
+          { key: 'my-docs', label: 'My Documents' },
+          { key: 'all-docs', label: 'Employee Verification Queue', visible: canManageHr },
+        ]}
+        activeTab={tab}
+        onChange={(nextTab) => {
+          setTab(nextTab);
+          setAllDocsPage(0);
+        }}
+      />
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
-        <div className="relative w-full sm:w-72">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <input
-            type="text"
-            placeholder={tab === 'announcements' ? 'Search announcements...' : 'Search document title, employee, ref...'}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="input-field pl-9"
-          />
-        </div>
-        {tab === 'announcements' ? (
-          <FilterMenu
-            fields={[
-              {
-                key: 'category',
-                label: 'Category',
-                options: CATEGORIES.map((c) => ({ value: c, label: c })),
-              },
-            ]}
-            values={{ ...(categoryFilter ? { category: categoryFilter } : {}) }}
-            onApply={(next) => setCategoryFilter(next.category || '')}
+      <Toolbar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder={
+          tab === 'announcements'
+            ? 'Search announcements...'
+            : 'Search document title, employee, ref...'
+        }
+        searchPageOnlyNote={tab === 'all-docs'}
+        rightSlot={
+          tab === 'announcements' ? (
+            <FilterMenu
+              fields={[
+                {
+                  key: 'category',
+                  label: 'Category',
+                  options: ANNOUNCEMENT_CATEGORIES.map((c) => ({ value: c, label: c })),
+                },
+              ]}
+              values={{ ...(categoryFilter ? { category: categoryFilter } : {}) }}
+              onApply={(next) => setCategoryFilter(next.category || '')}
+            />
+          ) : (
+            <FilterMenu
+              fields={[
+                {
+                  key: 'docType',
+                  label: 'Doc Type',
+                  pageOnly: tab === 'all-docs',
+                  options: HR_DOCUMENT_TYPES.map((t) => ({ value: t, label: formatEnumLabel(t) })),
+                },
+                {
+                  key: 'verified',
+                  label: 'Verification',
+                  pageOnly: tab === 'all-docs',
+                  options: [
+                    { value: 'VERIFIED', label: 'Verified' },
+                    { value: 'PENDING', label: 'Pending' },
+                  ],
+                },
+              ]}
+              values={{
+                ...(docTypeFilter ? { docType: docTypeFilter } : {}),
+                ...(verifiedFilter ? { verified: verifiedFilter } : {}),
+              }}
+              onApply={(next) => {
+                setDocTypeFilter(next.docType || '');
+                setVerifiedFilter(next.verified || '');
+              }}
+            />
+          )
+        }
+      />
+
+      {tab === 'announcements' &&
+        (annQuery.isError ? (
+          <ErrorAlert
+            error={annQuery.error}
+            title="Failed to load announcements"
+            onRetry={() => annQuery.refetch()}
           />
         ) : (
-          <FilterMenu
-            fields={[
-              {
-                key: 'docType',
-                label: 'Doc Type',
-                options: DOC_TYPES.map((t) => ({ value: t, label: t.replace(/_/g, ' ') })),
-              },
-              {
-                key: 'verified',
-                label: 'Verification',
-                options: [
-                  { value: 'VERIFIED', label: 'Verified' },
-                  { value: 'PENDING', label: 'Pending' },
-                ],
-              },
-            ]}
-            values={{
-              ...(docTypeFilter ? { docType: docTypeFilter } : {}),
-              ...(verifiedFilter ? { verified: verifiedFilter } : {}),
-            }}
-            onApply={(next) => {
-              setDocTypeFilter(next.docType || '');
-              setVerifiedFilter(next.verified || '');
-            }}
-          />
-        )}
-      </div>
-
-      {tab === 'announcements' && (
-        <div className="space-y-3">
-          {annQuery.isLoading ? (
-            <Spinner />
-          ) : filteredAnnouncements.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-              No announcements posted yet.
-            </div>
-          ) : (
-            filteredAnnouncements.map((a) => (
-              <div
-                key={a.id}
-                className={`rounded-2xl border bg-white p-5 shadow-sm ${
-                  a.pinned ? 'border-brand-300 ring-1 ring-brand-100' : 'border-slate-200'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {a.pinned && <Pin className="h-4 w-4 text-brand-600" />}
-                      <h3 className="text-base font-bold text-slate-900">{a.title}</h3>
-                      <Badge value={a.category} />
-                    </div>
-                    <p className="mt-2 whitespace-pre-line text-sm text-slate-700">{a.content}</p>
-                    <div className="mt-3 text-xs text-slate-400">
-                      Posted by {a.createdBy} • {formatDateTime(a.createdAt)}
-                    </div>
-                  </div>
-                  {canManageHr && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-rose-600 hover:bg-rose-50"
-                      onClick={() => deleteAnnMutation.mutate(a.id)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  )}
-                </div>
+          <div className="space-y-3">
+            {annQuery.isLoading ? (
+              <div className="space-y-3">
+                <SkeletonBlock className="h-28 w-full" />
+                <SkeletonBlock className="h-28 w-full" />
               </div>
-            ))
-          )}
-        </div>
-      )}
+            ) : filteredAnnouncements.length === 0 ? (
+              <div className="surface-card">
+                <EmptyState message="No announcements posted yet." />
+              </div>
+            ) : (
+              filteredAnnouncements.map((a) => (
+                <div
+                  key={a.id}
+                  className={`surface-card p-5 ${
+                    a.pinned
+                      ? 'border-brand-300 ring-1 ring-brand-100 dark:border-brand-700 dark:ring-brand-900/50'
+                      : ''
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {a.pinned && <Pin className="h-4 w-4 text-brand-600 dark:text-brand-400" />}
+                        <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                          {a.title}
+                        </h3>
+                        <Badge value={a.category} />
+                      </div>
+                      <p className="mt-2 whitespace-pre-line text-sm text-slate-700 dark:text-slate-300">
+                        {a.content}
+                      </p>
+                      <div className="mt-3 text-xs text-slate-400 dark:text-slate-500">
+                        Posted by {a.createdBy} • {formatDateTime(a.createdAt)}
+                      </div>
+                    </div>
+                    {canManageHr && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        title="Delete announcement"
+                        aria-label={`Delete announcement ${a.title}`}
+                        disabled={deleteAnnMutation.isPending}
+                        className="text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                        onClick={() => setDeleteAnnTarget(a)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        ))}
 
-      {tab !== 'announcements' && (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          {(tab === 'my-docs' ? myDocsQuery.isLoading : allDocsQuery.isLoading) ? (
-            <Spinner />
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase text-slate-500">
-                  <tr>
-                    <th className="px-4 py-3">Document</th>
-                    {tab === 'all-docs' && <th className="px-4 py-3">Employee</th>}
-                    <th className="px-4 py-3">Type</th>
-                    <th className="px-4 py-3">Ref / Link</th>
-                    <th className="px-4 py-3">Verification</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredDocs.map((d) => (
-                    <tr key={d.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900">{d.title}</div>
-                        {d.notes && <div className="text-xs text-slate-500">{d.notes}</div>}
-                      </td>
-                      {tab === 'all-docs' && (
-                        <td className="px-4 py-3">
-                          <div className="font-semibold text-slate-900">{d.employeeName}</div>
-                          <div className="text-xs text-slate-500">{d.employeeCode}</div>
-                        </td>
+      {tab !== 'announcements' &&
+        (docsQuery.isError ? (
+          <ErrorAlert
+            error={docsQuery.error}
+            title="Failed to load HR documents"
+            onRetry={() => docsQuery.refetch()}
+          />
+        ) : (
+          <div className="surface-card overflow-hidden">
+            {docsQuery.isLoading ? (
+              <SkeletonTable rows={6} columns={tab === 'all-docs' ? 6 : 5} />
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="table-head">
+                      <tr>
+                        <th className="px-4 py-3">Document</th>
+                        {tab === 'all-docs' && <th className="px-4 py-3">Employee</th>}
+                        <th className="px-4 py-3">Type</th>
+                        <th className="px-4 py-3">Ref / Link</th>
+                        <th className="px-4 py-3">Verification</th>
+                        <th className="px-4 py-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="table-divide">
+                      {filteredDocs.length === 0 ? (
+                        <tr>
+                          <td colSpan={tab === 'all-docs' ? 6 : 5}>
+                            <EmptyState message="No documents found." />
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredDocs.map((d) => (
+                          <tr key={d.id} className="table-row-hover">
+                            <td className="px-4 py-3">
+                              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                {d.title}
+                              </div>
+                              {d.notes && (
+                                <div className="text-xs text-slate-500 dark:text-slate-400">
+                                  {d.notes}
+                                </div>
+                              )}
+                            </td>
+                            {tab === 'all-docs' && (
+                              <td className="px-4 py-3">
+                                <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                  {d.employeeName}
+                                </div>
+                                <div className="text-xs text-slate-500 dark:text-slate-400">
+                                  {d.employeeCode}
+                                </div>
+                              </td>
+                            )}
+                            <td className="px-4 py-3 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              {formatEnumLabel(d.docType)}
+                            </td>
+                            <td className="px-4 py-3 text-xs">
+                              {d.referenceCode && (
+                                <div className="font-mono text-slate-700 dark:text-slate-300">
+                                  {d.referenceCode}
+                                </div>
+                              )}
+                              {d.documentUrl && (
+                                <a
+                                  href={d.documentUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 font-medium text-brand-600 hover:underline dark:text-brand-400"
+                                >
+                                  View Link <ExternalLink className="h-3 w-3" />
+                                </a>
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              {d.verified ? (
+                                <div>
+                                  <Badge value="APPROVED" />
+                                  <div className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+                                    by {d.verifiedBy}
+                                  </div>
+                                </div>
+                              ) : (
+                                <Badge value="PENDING" />
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="inline-flex items-center gap-1">
+                                {canManageHr && !d.verified && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={
+                                      verifyDocMutation.isPending || deleteDocMutation.isPending
+                                    }
+                                    className="text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/60"
+                                    title="Verify Document"
+                                    aria-label={`Verify document ${d.title}`}
+                                    onClick={() => setVerifyDocTarget(d)}
+                                  >
+                                    <CheckCircle2 className="h-4 w-4" />
+                                  </Button>
+                                )}
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  title="Delete document"
+                                  aria-label={`Delete document ${d.title}`}
+                                  disabled={
+                                    verifyDocMutation.isPending || deleteDocMutation.isPending
+                                  }
+                                  className="text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                                  onClick={() => setDeleteDocTarget(d)}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
                       )}
-                      <td className="px-4 py-3 text-xs font-semibold text-slate-700">
-                        {d.docType.replace(/_/g, ' ')}
-                      </td>
-                      <td className="px-4 py-3 text-xs">
-                        {d.referenceCode && <div className="font-mono text-slate-700">{d.referenceCode}</div>}
-                        {d.documentUrl && (
-                          <a
-                            href={d.documentUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 font-medium text-brand-600 hover:underline"
-                          >
-                            View Link <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        {d.verified ? (
-                          <div>
-                            <Badge value="APPROVED" />
-                            <div className="mt-0.5 text-[11px] text-slate-400">by {d.verifiedBy}</div>
-                          </div>
-                        ) : (
-                          <Badge value="PENDING" />
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1">
-                          {canManageHr && !d.verified && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="text-emerald-700 hover:bg-emerald-50"
-                              title="Verify Document"
-                              onClick={() => verifyDocMutation.mutate(d.id)}
-                            >
-                              <CheckCircle2 className="h-4 w-4" />
-                            </Button>
-                          )}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-rose-600 hover:bg-rose-50"
-                            onClick={() => deleteDocMutation.mutate(d.id)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                  {filteredDocs.length === 0 && (
-                    <tr>
-                      <td colSpan={tab === 'all-docs' ? 6 : 5} className="px-4 py-10 text-center text-slate-500">
-                        No documents found.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
+                    </tbody>
+                  </table>
+                </div>
+                {tab === 'all-docs' && (
+                  <Pagination page={allDocsQuery.data?.page} onPageChange={setAllDocsPage} />
+                )}
+              </>
+            )}
+          </div>
+        ))}
 
-      <Modal open={annOpen} onClose={() => setAnnOpen(false)} title="Publish Announcement / Policy">
+      <Modal open={annOpen} onClose={closeAnnModal} title="Publish Announcement / Policy">
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            createAnnMutation.mutate(annForm);
+            setAnnFieldErrors({});
+            createAnnMutation.mutate({
+              ...annForm,
+              title: annForm.title.trim(),
+              content: annForm.content.trim(),
+            });
           }}
           className="space-y-4"
         >
-          <div>
-            <label className="label-text">Title *</label>
+          <FormField label="Title" required error={annFieldErrors.title}>
             <input
               required
               maxLength={150}
@@ -420,35 +513,36 @@ export function HrDeskPage() {
               onChange={(e) => setAnnForm({ ...annForm, title: e.target.value })}
               className="input-field"
             />
-          </div>
+          </FormField>
           <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="label-text">Category</label>
+            <FormField label="Category" error={annFieldErrors.category}>
               <select
                 value={annForm.category || 'GENERAL'}
-                onChange={(e) => setAnnForm({ ...annForm, category: e.target.value as AnnouncementCategory })}
+                onChange={(e) =>
+                  setAnnForm({ ...annForm, category: e.target.value as AnnouncementCategory })
+                }
                 className="input-field"
               >
-                {CATEGORIES.map((c) => (
+                {ANNOUNCEMENT_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
                 ))}
               </select>
-            </div>
+            </FormField>
             <div className="flex items-end pb-2">
-              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300">
                 <input
                   type="checkbox"
                   checked={!!annForm.pinned}
                   onChange={(e) => setAnnForm({ ...annForm, pinned: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 dark:border-slate-700"
                 />
                 Pin to top
               </label>
             </div>
           </div>
-          <div>
-            <label className="label-text">Content *</label>
+          <FormField label="Content" required error={annFieldErrors.content}>
             <textarea
               required
               rows={4}
@@ -457,9 +551,9 @@ export function HrDeskPage() {
               onChange={(e) => setAnnForm({ ...annForm, content: e.target.value })}
               className="input-field"
             />
-          </div>
+          </FormField>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => setAnnOpen(false)}>
+            <Button type="button" variant="secondary" onClick={closeAnnModal}>
               Cancel
             </Button>
             <Button type="submit" disabled={createAnnMutation.isPending}>
@@ -473,63 +567,66 @@ export function HrDeskPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            setDocFieldErrors({});
             addDocMutation.mutate({
               ...docForm,
-              documentUrl: docForm.documentUrl || undefined,
-              referenceCode: docForm.referenceCode || undefined,
-              notes: docForm.notes || undefined,
+              title: docForm.title.trim(),
+              documentUrl: docForm.documentUrl?.trim() || undefined,
+              referenceCode: docForm.referenceCode?.trim() || undefined,
+              notes: docForm.notes?.trim() || undefined,
             });
           }}
           className="space-y-4"
         >
           {canManageHr && canReadUsers && (
-            <div>
-              <label className="label-text">Employee (leave blank for self)</label>
+            <FormField label="Employee (leave blank for self)" error={docFieldErrors.userId}>
               <select
                 value={docForm.userId || ''}
                 onChange={(e) =>
-                  setDocForm({ ...docForm, userId: e.target.value ? Number(e.target.value) : undefined })
+                  setDocForm({
+                    ...docForm,
+                    userId: e.target.value ? Number(e.target.value) : undefined,
+                  })
                 }
                 className="input-field"
               >
                 <option value="">Myself</option>
-                {usersQuery.data?.content
-                  .filter((u) => u.active)
+                {usersQuery.data
+                  ?.filter((u) => u.active)
                   .map((u) => (
                     <option key={u.id} value={u.id}>
                       {u.employeeCode} — {u.fullName}
                     </option>
                   ))}
               </select>
-            </div>
+            </FormField>
           )}
           <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="label-text">Document Type *</label>
+            <FormField label="Document Type" required error={docFieldErrors.docType}>
               <select
                 value={docForm.docType}
-                onChange={(e) => setDocForm({ ...docForm, docType: e.target.value as HrDocumentType })}
+                onChange={(e) =>
+                  setDocForm({ ...docForm, docType: e.target.value as HrDocumentType })
+                }
                 className="input-field"
               >
-                {DOC_TYPES.map((t) => (
+                {HR_DOCUMENT_TYPES.map((t) => (
                   <option key={t} value={t}>
-                    {t.replace(/_/g, ' ')}
+                    {formatEnumLabel(t)}
                   </option>
                 ))}
               </select>
-            </div>
-            <div>
-              <label className="label-text">Reference / ID Number</label>
+            </FormField>
+            <FormField label="Reference / ID Number" error={docFieldErrors.referenceCode}>
               <input
                 maxLength={80}
                 value={docForm.referenceCode || ''}
                 onChange={(e) => setDocForm({ ...docForm, referenceCode: e.target.value })}
                 className="input-field"
               />
-            </div>
+            </FormField>
           </div>
-          <div>
-            <label className="label-text">Title *</label>
+          <FormField label="Title" required error={docFieldErrors.title}>
             <input
               required
               maxLength={150}
@@ -538,9 +635,8 @@ export function HrDeskPage() {
               placeholder="Offer Letter / Aadhaar / PAN"
               className="input-field"
             />
-          </div>
-          <div>
-            <label className="label-text">Document URL (Drive / Cloud Link)</label>
+          </FormField>
+          <FormField label="Document URL (Drive / Cloud Link)" error={docFieldErrors.documentUrl}>
             <input
               type="url"
               maxLength={500}
@@ -549,16 +645,15 @@ export function HrDeskPage() {
               placeholder="https://..."
               className="input-field"
             />
-          </div>
-          <div>
-            <label className="label-text">Notes</label>
+          </FormField>
+          <FormField label="Notes" error={docFieldErrors.notes}>
             <input
               maxLength={300}
               value={docForm.notes || ''}
               onChange={(e) => setDocForm({ ...docForm, notes: e.target.value })}
               className="input-field"
             />
-          </div>
+          </FormField>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="secondary" onClick={() => setDocOpen(false)}>
               Cancel
@@ -570,6 +665,37 @@ export function HrDeskPage() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={!!deleteAnnTarget}
+        onClose={() => setDeleteAnnTarget(null)}
+        onConfirm={() => deleteAnnTarget && deleteAnnMutation.mutate(deleteAnnTarget.id)}
+        title="Delete Announcement"
+        message={`Remove announcement "${deleteAnnTarget?.title || ''}"?`}
+        confirmLabel="Remove Announcement"
+        loading={deleteAnnMutation.isPending}
+      />
+
+      <ConfirmDialog
+        open={!!deleteDocTarget}
+        onClose={() => setDeleteDocTarget(null)}
+        onConfirm={() => deleteDocTarget && deleteDocMutation.mutate(deleteDocTarget.id)}
+        title="Delete HR Document"
+        message={`Remove document "${deleteDocTarget?.title || ''}"?`}
+        confirmLabel="Remove Document"
+        loading={deleteDocMutation.isPending}
+      />
+
+      <ConfirmDialog
+        open={!!verifyDocTarget}
+        onClose={() => setVerifyDocTarget(null)}
+        onConfirm={() => verifyDocTarget && verifyDocMutation.mutate(verifyDocTarget.id)}
+        title="Verify HR Document"
+        message={`Verify document "${verifyDocTarget?.title || ''}" for ${verifyDocTarget?.employeeName || ''}?`}
+        confirmLabel="Verify Document"
+        variant="primary"
+        loading={verifyDocMutation.isPending}
+      />
     </div>
   );
 }

@@ -11,10 +11,11 @@ export function Pagination({ page, onPageChange }: PaginationProps) {
   if (!page || page.totalPages <= 1) return null;
 
   return (
-    <div className="flex items-center justify-between border-t border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
       <span>
-        Page <strong className="text-slate-900">{page.number + 1}</strong> of{' '}
-        <strong className="text-slate-900">{page.totalPages}</strong> ({page.totalElements} records)
+        Page <strong className="text-slate-900 dark:text-white">{page.number + 1}</strong> of{' '}
+        <strong className="text-slate-900 dark:text-white">{page.totalPages}</strong> (
+        {page.totalElements} records)
       </span>
       <div className="flex items-center gap-2">
         <Button

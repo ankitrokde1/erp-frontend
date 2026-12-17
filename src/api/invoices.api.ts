@@ -1,4 +1,5 @@
 import { api, unwrap } from './client';
+import { downloadBlobFile } from '../utils/download';
 import type {
   InvoicePaymentResponse,
   InvoiceResponse,
@@ -44,13 +45,6 @@ export const invoicesApi = {
   cancel: (id: number) => unwrap(api.patch(`/invoices/${id}/cancel`)) as Promise<InvoiceResponse>,
   downloadPdf: async (id: number, invoiceNumber: string) => {
     const response = await api.get(`/invoices/${id}/pdf`, { responseType: 'blob' });
-    const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `${invoiceNumber}.pdf`);
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(url);
+    downloadBlobFile(response.data, `${invoiceNumber}.pdf`);
   },
 };

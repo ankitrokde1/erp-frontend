@@ -1,41 +1,65 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import { authApi } from '../../api/auth.api';
-import { useAuth } from '../../context/AuthContext';
-import { useToast } from '../../components/ui/Toast';
-import { Button } from '../../components/ui/Button';
+import { useAuth } from '../../context/authContextValue';
+import { useToast } from '../../context/toastContextValue';
 import { Badge } from '../../components/ui/Badge';
-import { formatDateTime, parseApiError } from '../../utils/format';
+import { Button } from '../../components/ui/Button';
+import { FormField } from '../../components/ui/FormField';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { formatCurrency, formatDate, formatDateTime, parseApiError } from '../../utils/format';
+
+const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Current password is required'),
+    newPassword: z
+      .string()
+      .min(8, 'New password must be at least 8 characters')
+      .max(64, 'New password must not exceed 64 characters'),
+    confirmPassword: z.string().min(1, 'Please confirm your new password'),
+  })
+  .refine((data) => data.newPassword !== data.currentPassword, {
+    path: ['newPassword'],
+    message: 'New password must be different from current password',
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    path: ['confirmPassword'],
+    message: 'New passwords do not match',
+  });
+
+type ChangePasswordValues = z.infer<typeof changePasswordSchema>;
 
 export function ProfilePage() {
-  const { user, refreshProfile } = useAuth();
+  const { user, clearSession } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
-
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
 
-  const handlePasswordChange = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<ChangePasswordValues>({
+    resolver: zodResolver(changePasswordSchema),
+    defaultValues: { currentPassword: '', newPassword: '', confirmPassword: '' },
+  });
+
+  const onSubmit = async (values: ChangePasswordValues) => {
     setErrorMsg(null);
-    if (newPassword !== confirmPassword) {
-      setErrorMsg('New passwords do not match');
-      return;
-    }
-    setSaving(true);
     try {
-      await authApi.changePassword({ currentPassword, newPassword });
+      await authApi.changePassword({
+        currentPassword: values.currentPassword,
+        newPassword: values.newPassword,
+      });
       showToast('Password changed. Please sign in again.', 'success');
-      await refreshProfile();
-      navigate('/login');
+      clearSession();
+      navigate('/login', { replace: true });
     } catch (err) {
       setErrorMsg(parseApiError(err).message);
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -43,59 +67,122 @@ export function ProfilePage() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">My Profile & Security</h1>
-        <p className="text-sm text-slate-500">View your employee identity, permissions, and change password.</p>
-      </div>
+      <PageHeader
+        title="My Profile & Security"
+        subtitle="View your employee identity, assigned roles & permissions, and manage your password."
+      />
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="mb-4 text-base font-bold text-slate-900">Employee Profile</h2>
+        <div className="surface-card p-6">
+          <h2 className="mb-4 font-display text-base font-bold text-slate-900 dark:text-white">
+            Employee Profile
+          </h2>
           <dl className="space-y-3 text-sm">
             <div className="flex justify-between gap-4">
-              <dt className="text-slate-500">Employee Code</dt>
-              <dd className="font-mono font-semibold text-slate-900">{user.employeeCode}</dd>
+              <dt className="text-slate-500 dark:text-slate-400">Employee Code</dt>
+              <dd className="font-mono font-semibold text-slate-900 dark:text-white">
+                {user.employeeCode}
+              </dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt className="text-slate-500">Full Name</dt>
-              <dd className="font-semibold text-slate-900">{user.fullName}</dd>
+              <dt className="text-slate-500 dark:text-slate-400">Full Name</dt>
+              <dd className="font-semibold text-slate-900 dark:text-white">{user.fullName}</dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt className="text-slate-500">Email</dt>
-              <dd className="text-slate-800">{user.email}</dd>
+              <dt className="text-slate-500 dark:text-slate-400">Email</dt>
+              <dd className="truncate text-slate-800 dark:text-slate-200">{user.email}</dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt className="text-slate-500">Designation</dt>
-              <dd className="text-slate-800">{user.designation || '—'}</dd>
+              <dt className="text-slate-500 dark:text-slate-400">Phone</dt>
+              <dd className="text-slate-800 dark:text-slate-200">{user.phone || '—'}</dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt className="text-slate-500">Department</dt>
-              <dd className="text-slate-800">
+              <dt className="text-slate-500 dark:text-slate-400">Designation</dt>
+              <dd className="text-slate-800 dark:text-slate-200">{user.designation || '—'}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-slate-500 dark:text-slate-400">Department</dt>
+              <dd className="text-slate-800 dark:text-slate-200">
                 {user.departmentName ? `${user.departmentName} (${user.departmentCode})` : '—'}
               </dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt className="text-slate-500">Last Login</dt>
-              <dd className="text-slate-800">{formatDateTime(user.lastLoginAt)}</dd>
+              <dt className="text-slate-500 dark:text-slate-400">Employment Type</dt>
+              <dd className="text-slate-800 dark:text-slate-200">
+                {(user.employmentType || 'FULL_TIME').replace(/_/g, ' ')}
+              </dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt className="text-slate-500">Status</dt>
-              <dd>
+              <dt className="text-slate-500 dark:text-slate-400">Reporting Manager</dt>
+              <dd className="text-slate-800 dark:text-slate-200">
+                {user.reportingManagerName || '—'}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-slate-500 dark:text-slate-400">Joining Date</dt>
+              <dd className="text-slate-800 dark:text-slate-200">
+                {formatDate(user.joiningDate)}
+              </dd>
+            </div>
+            {user.exitDate && (
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Exit Date</dt>
+                <dd className="text-slate-800 dark:text-slate-200">{formatDate(user.exitDate)}</dd>
+              </div>
+            )}
+            {user.monthlySalary != null && (
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Monthly Gross Salary</dt>
+                <dd className="font-semibold text-slate-900 dark:text-white">
+                  {formatCurrency(user.monthlySalary)}
+                </dd>
+              </div>
+            )}
+            <div className="flex justify-between gap-4">
+              <dt className="text-slate-500 dark:text-slate-400">Last Login</dt>
+              <dd className="text-slate-800 dark:text-slate-200">
+                {formatDateTime(user.lastLoginAt)}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-slate-500 dark:text-slate-400">Account Created</dt>
+              <dd className="text-slate-800 dark:text-slate-200">
+                {formatDateTime(user.createdAt)}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-slate-500 dark:text-slate-400">Status</dt>
+              <dd className="flex gap-1.5">
                 <Badge value={user.active ? 'ACTIVE' : 'INACTIVE'} />
+                {user.locked && <Badge value="LOCKED" />}
               </dd>
             </div>
           </dl>
 
-          <div className="mt-5 border-t border-slate-100 pt-4">
-            <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
-              <ShieldCheck className="h-4 w-4 text-brand-600" />
+          <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Assigned Roles ({user.roles.length})
+            </div>
+            <div className="mb-4 flex flex-wrap gap-1.5">
+              {user.roles.map((role) => (
+                <span
+                  key={role}
+                  className="rounded-md bg-brand-50 px-2 py-0.5 font-mono text-xs font-semibold text-brand-700 dark:bg-brand-900/40 dark:text-brand-300"
+                >
+                  {role}
+                </span>
+              ))}
+            </div>
+
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              <ShieldCheck className="h-4 w-4 text-brand-600 dark:text-brand-400" />
               Assigned Permissions ({user.permissions.length})
             </div>
             <div className="flex flex-wrap gap-1.5">
               {user.permissions.map((perm) => (
                 <span
                   key={perm}
-                  className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700"
+                  className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300"
                 >
                   {perm}
                 </span>
@@ -104,56 +191,61 @@ export function ProfilePage() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="surface-card p-6">
           <div className="mb-4 flex items-center gap-2">
-            <KeyRound className="h-5 w-5 text-brand-600" />
-            <h2 className="text-base font-bold text-slate-900">Change Password</h2>
+            <KeyRound className="h-5 w-5 text-brand-600 dark:text-brand-400" />
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              Change Password
+            </h2>
           </div>
 
           {errorMsg && (
-            <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-800">
+            <div
+              role="alert"
+              className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/40 dark:text-rose-200"
+            >
               {errorMsg}
             </div>
           )}
 
-          <form onSubmit={handlePasswordChange} className="space-y-4">
-            <div>
-              <label className="label-text">Current Password</label>
+          <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
+            <FormField label="Current Password" required error={errors.currentPassword?.message}>
               <input
                 type="password"
-                required
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
+                autoComplete="current-password"
+                {...register('currentPassword')}
                 className="input-field"
               />
-            </div>
-            <div>
-              <label className="label-text">New Password (8–64 chars)</label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                maxLength={64}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="input-field"
-              />
-            </div>
-            <div>
-              <label className="label-text">Confirm New Password</label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                maxLength={64}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="input-field"
-              />
-            </div>
+            </FormField>
 
-            <Button type="submit" disabled={saving}>
-              {saving ? 'Updating...' : 'Update Password'}
+            <FormField
+              label="New Password (8–64 chars)"
+              required
+              error={errors.newPassword?.message}
+            >
+              <input
+                type="password"
+                autoComplete="new-password"
+                {...register('newPassword')}
+                className="input-field"
+              />
+            </FormField>
+
+            <FormField
+              label="Confirm New Password"
+              required
+              error={errors.confirmPassword?.message}
+            >
+              <input
+                type="password"
+                autoComplete="new-password"
+                {...register('confirmPassword')}
+                className="input-field"
+              />
+            </FormField>
+
+            <Button type="submit" disabled={isSubmitting}>
+              {isSubmitting ? 'Updating...' : 'Update Password'}
             </Button>
           </form>
         </div>

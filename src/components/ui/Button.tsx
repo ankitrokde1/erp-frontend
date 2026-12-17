@@ -13,14 +13,16 @@ export function Button({
   ...rest
 }: ButtonProps) {
   const base =
-    'inline-flex items-center justify-center gap-1.5 rounded-lg font-semibold transition focus:outline-none focus:ring-2 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50';
-  const sizes = size === 'sm' ? 'px-2.5 py-1.5 text-xs' : 'px-4 py-2 text-sm';
+    'inline-flex items-center justify-center gap-1.5 rounded-lg font-semibold leading-none transition focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50';
+  const sizes = size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-9 px-4 text-sm';
   const variants: Record<string, string> = {
-    primary: 'bg-brand-600 text-white hover:bg-brand-700 focus:ring-brand-500 shadow-sm',
+    primary:
+      'bg-brand-600 text-[var(--brand-on-primary)] hover:bg-brand-500 focus-visible:ring-brand-500 shadow-sm',
     secondary:
-      'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 focus:ring-slate-400 shadow-sm',
-    danger: 'bg-rose-600 text-white hover:bg-rose-700 focus:ring-rose-500 shadow-sm',
-    ghost: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus:ring-slate-300',
+      'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 focus-visible:ring-slate-400 shadow-sm',
+    danger: 'bg-rose-600 text-white hover:bg-rose-700 focus-visible:ring-rose-500 shadow-sm',
+    ghost:
+      'text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:ring-slate-300',
   };
 
   return (

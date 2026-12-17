@@ -1,27 +1,41 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Eye, IndianRupee, Pencil, Plus, Search, Send, Trash2, XCircle } from 'lucide-react';
-import { invoicesApi, type CreateInvoicePayload, type InvoiceLineItemPayload } from '../api/invoices.api';
+import {
+  Download,
+  Eye,
+  IndianRupee,
+  Pencil,
+  Plus,
+  Send,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
+import {
+  invoicesApi,
+  type CreateInvoicePayload,
+  type InvoiceLineItemPayload,
+} from '../api/invoices.api';
 import { projectsApi } from '../api/projects.api';
-import { useAuth } from '../context/AuthContext';
-import { useToast } from '../components/ui/Toast';
+import { INVOICE_STATUSES, formatEnumLabel } from '../constants/enums';
+import { useAuth } from '../context/authContextValue';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { EmptyState } from '../components/ui/EmptyState';
+import { ErrorAlert } from '../components/ui/ErrorAlert';
 import { FilterMenu, type FilterFieldConfig } from '../components/ui/FilterMenu';
+import { FormField } from '../components/ui/FormField';
 import { Modal } from '../components/ui/Modal';
+import { PageHeader } from '../components/ui/PageHeader';
 import { Pagination } from '../components/ui/Pagination';
-import { Spinner } from '../components/ui/Spinner';
+import { SkeletonBlock, SkeletonTable } from '../components/ui/Skeleton';
+import { useToast } from '../context/toastContextValue';
+import { Toolbar } from '../components/ui/Toolbar';
 import type { InvoiceResponse, InvoiceStatus } from '../types/erp';
+import { getLocalDaysFromNowIso, getLocalTodayIso } from '../utils/date';
 import { formatCurrency, formatDate, formatDateTime, parseApiError } from '../utils/format';
-
-const INVOICE_STATUSES: InvoiceStatus[] = [
-  'DRAFT',
-  'ISSUED',
-  'PARTIALLY_PAID',
-  'PAID',
-  'OVERDUE',
-  'CANCELLED',
-];
+import { fetchAllPages } from '../utils/pagination';
 
 export function InvoicesPage() {
   const { hasPermission } = useAuth();
@@ -35,36 +49,40 @@ export function InvoicesPage() {
   const [status, setStatus] = useState<InvoiceStatus | ''>('');
   const [projectFilter, setProjectFilter] = useState<number>(0);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<InvoiceResponse | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [form, setForm] = useState<CreateInvoicePayload>({
     projectId: 0,
-    issueDate: new Date().toISOString().slice(0, 10),
-    dueDate: new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10),
+    issueDate: getLocalTodayIso(),
+    dueDate: getLocalDaysFromNowIso(15),
     gstRate: 18,
     notes: '',
     items: [{ description: '', quantity: 1, unitPrice: 0 }],
   });
 
   const [detailId, setDetailId] = useState<number | null>(null);
-  const [payAmount, setPayAmount] = useState<number>(0);
+  const [cancelTarget, setCancelTarget] = useState<InvoiceResponse | null>(null);
+  const [payAmountInput, setPayAmountInput] = useState<number | null>(null);
   const [payRef, setPayRef] = useState('');
+  const [payFieldErrors, setPayFieldErrors] = useState<Record<string, string>>({});
 
   const listQuery = useQuery({
-    queryKey: ['invoices', { page, status, search }],
+    queryKey: ['invoices', { page, status, search: debouncedSearch }],
     queryFn: () =>
       invoicesApi.list({
         page,
         size: 20,
         status: status || undefined,
-        search: search.trim() || undefined,
+        search: debouncedSearch.trim() || undefined,
       }),
   });
 
   const projectsQuery = useQuery({
-    queryKey: ['projects', 'for-invoices'],
-    queryFn: () => projectsApi.list({ page: 0, size: 100 }),
+    queryKey: ['projects', 'all-options'],
+    queryFn: () => fetchAllPages((p, s) => projectsApi.list({ page: p, size: s })),
     enabled: canReadProjects,
   });
 
@@ -74,8 +92,9 @@ export function InvoicesPage() {
   });
 
   const formProjectInvoicesQuery = useQuery({
-    queryKey: ['invoices', 'by-project', form.projectId],
-    queryFn: () => invoicesApi.listByProject(form.projectId, { page: 0, size: 100 }),
+    queryKey: ['invoices', 'by-project-all', form.projectId],
+    queryFn: () =>
+      fetchAllPages((p, s) => invoicesApi.listByProject(form.projectId, { page: p, size: s })),
     enabled: formOpen && form.projectId > 0,
   });
 
@@ -87,8 +106,9 @@ export function InvoicesPage() {
 
   const detailProjectId = detailQuery.data?.projectId || 0;
   const detailProjectInvoicesQuery = useQuery({
-    queryKey: ['invoices', 'by-project', detailProjectId],
-    queryFn: () => invoicesApi.listByProject(detailProjectId, { page: 0, size: 100 }),
+    queryKey: ['invoices', 'by-project-all', detailProjectId],
+    queryFn: () =>
+      fetchAllPages((p, s) => invoicesApi.listByProject(detailProjectId, { page: p, size: s })),
     enabled: detailId !== null && detailProjectId > 0,
   });
 
@@ -105,9 +125,14 @@ export function InvoicesPage() {
       showToast(editing ? 'Draft invoice updated' : 'Draft invoice created', 'success');
       qc.invalidateQueries({ queryKey: ['invoices'] });
       qc.invalidateQueries({ queryKey: ['projects'] });
+      setFieldErrors({});
       setFormOpen(false);
     },
-    onError: (err) => showToast(parseApiError(err).message, 'error'),
+    onError: (err) => {
+      const parsed = parseApiError(err);
+      if (parsed.fieldErrors) setFieldErrors(parsed.fieldErrors);
+      showToast(parsed.message, 'error');
+    },
   });
 
   const issueMutation = useMutation({
@@ -126,29 +151,43 @@ export function InvoicesPage() {
       showToast('Invoice cancelled', 'success');
       qc.invalidateQueries({ queryKey: ['invoices'] });
       qc.invalidateQueries({ queryKey: ['projects'] });
+      setCancelTarget(null);
     },
     onError: (err) => showToast(parseApiError(err).message, 'error'),
   });
 
   const paymentMutation = useMutation({
-    mutationFn: ({ id, amountPaid, paymentReference }: { id: number; amountPaid: number; paymentReference?: string }) =>
-      invoicesApi.recordPayment(id, { amountPaid, paymentReference }),
+    mutationFn: ({
+      id,
+      amountPaid,
+      paymentReference,
+    }: {
+      id: number;
+      amountPaid: number;
+      paymentReference?: string;
+    }) => invoicesApi.recordPayment(id, { amountPaid, paymentReference }),
     onSuccess: () => {
       showToast('Payment recorded', 'success');
       qc.invalidateQueries({ queryKey: ['invoices'] });
       qc.invalidateQueries({ queryKey: ['projects'] });
-      setPayAmount(0);
+      setPayFieldErrors({});
+      setPayAmountInput(null);
       setPayRef('');
     },
-    onError: (err) => showToast(parseApiError(err).message, 'error'),
+    onError: (err) => {
+      const parsed = parseApiError(err);
+      if (parsed.fieldErrors) setPayFieldErrors(parsed.fieldErrors);
+      showToast(parsed.message, 'error');
+    },
   });
 
   const openCreate = () => {
     setEditing(null);
+    setFieldErrors({});
     setForm({
-      projectId: projectsQuery.data?.content[0]?.id || 0,
-      issueDate: new Date().toISOString().slice(0, 10),
-      dueDate: new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10),
+      projectId: projectsQuery.data?.[0]?.id || 0,
+      issueDate: getLocalTodayIso(),
+      dueDate: getLocalDaysFromNowIso(15),
       gstRate: 18,
       notes: '',
       items: [{ description: '', quantity: 1, unitPrice: 0 }],
@@ -158,6 +197,7 @@ export function InvoicesPage() {
 
   const openEdit = (inv: InvoiceResponse) => {
     setEditing(inv);
+    setFieldErrors({});
     setForm({
       projectId: inv.projectId,
       issueDate: inv.issueDate,
@@ -189,9 +229,11 @@ export function InvoicesPage() {
   const invalidInvoiceAmount =
     previewTotal <= 0 ||
     form.items.some((it) => (Number(it.quantity) || 0) <= 0 || (Number(it.unitPrice) || 0) <= 0);
+  const invalidInvoiceDates =
+    !!form.issueDate && !!form.dueDate && form.dueDate < form.issueDate;
 
-  const selectedProject = projectsQuery.data?.content.find((p) => p.id === form.projectId);
-  const alreadyInvoiced = (formProjectInvoicesQuery.data?.content || [])
+  const selectedProject = projectsQuery.data?.find((p) => p.id === form.projectId);
+  const alreadyInvoiced = (formProjectInvoicesQuery.data || [])
     .filter((inv) => inv.status !== 'CANCELLED' && inv.id !== editing?.id)
     .reduce((sum, inv) => sum + inv.totalAmount, 0);
   const selectedProjectBudget = selectedProject?.budgetAmount ?? 0;
@@ -202,8 +244,8 @@ export function InvoicesPage() {
   const exceedsProjectBudget = hasProjectBudgetCap && previewTotal > remainingInvoiceBudget + 0.001;
 
   const invDetail = detailQuery.data;
-  const detailProject = projectsQuery.data?.content.find((p) => p.id === invDetail?.projectId);
-  const alreadyPaidOnProject = (detailProjectInvoicesQuery.data?.content || [])
+  const detailProject = projectsQuery.data?.find((p) => p.id === invDetail?.projectId);
+  const alreadyPaidOnProject = (detailProjectInvoicesQuery.data || [])
     .filter((inv) => inv.status !== 'CANCELLED')
     .reduce((sum, inv) => sum + inv.amountPaid, 0);
   const detailProjectBudget = detailProject?.budgetAmount ?? 0;
@@ -212,165 +254,194 @@ export function InvoicesPage() {
     ? Math.max(0, detailProjectBudget - alreadyPaidOnProject)
     : Infinity;
   const maxAllowedPayment = invDetail
-    ? Math.min(invDetail.balanceDue, remainingPaymentBudget)
+    ? Math.max(0, Math.min(invDetail.balanceDue, remainingPaymentBudget))
     : 0;
+  const payAmount =
+    payAmountInput !== null ? payAmountInput : Number(maxAllowedPayment.toFixed(2));
   const exceedsPaymentBudget = hasDetailBudgetCap && payAmount > remainingPaymentBudget + 0.001;
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Invoices & Billing</h1>
-          <p className="text-sm text-slate-500">Create GST draft invoices, issue to clients, record payments, and download PDFs.</p>
-        </div>
-        {canManage && (
-          <Button onClick={openCreate}>
-            <Plus className="h-4 w-4" />
-            New Draft Invoice
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        title="Invoices & Billing"
+        subtitle={
+          canManage
+            ? 'Create GST draft invoices, issue to clients, record payments, and download PDFs.'
+            : 'Read-only billing overview: view invoice breakdowns, payment history, and download PDFs.'
+        }
+        actions={
+          canManage ? (
+            <Button onClick={openCreate}>
+              <Plus className="h-4 w-4" />
+              New Draft Invoice
+            </Button>
+          ) : (
+            <span className="rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+              Read-Only Access
+            </span>
+          )
+        }
+      />
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
-        <div className="relative w-full sm:w-72">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search invoice number, client, project..."
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
+      <Toolbar
+        search={search}
+        onSearchChange={(val) => {
+          setSearch(val);
+          setPage(0);
+        }}
+        searchPlaceholder="Search invoice number, client, project..."
+        rightSlot={
+          <FilterMenu
+            fields={[
+              {
+                key: 'status',
+                label: 'Status',
+                options: INVOICE_STATUSES.map((s) => ({ value: s, label: formatEnumLabel(s) })),
+              },
+              ...(canReadProjects
+                ? [
+                    {
+                      key: 'projectId',
+                      label: 'Project',
+                      pageOnly: true,
+                      options: (projectsQuery.data || []).map((p) => ({
+                        value: String(p.id),
+                        label: `${p.projectCode} — ${p.name}`,
+                      })),
+                    } satisfies FilterFieldConfig,
+                  ]
+                : []),
+            ]}
+            values={{
+              ...(status ? { status } : {}),
+              ...(projectFilter ? { projectId: String(projectFilter) } : {}),
+            }}
+            onApply={(next) => {
+              setStatus((next.status as InvoiceStatus) || '');
+              setProjectFilter(Number(next.projectId) || 0);
               setPage(0);
             }}
-            className="input-field pl-9"
           />
-        </div>
-        <FilterMenu
-          fields={[
-            {
-              key: 'status',
-              label: 'Status',
-              options: INVOICE_STATUSES.map((s) => ({ value: s, label: s.replace(/_/g, ' ') })),
-            },
-            ...(canReadProjects
-              ? [
-                  {
-                    key: 'projectId',
-                    label: 'Project',
-                    options: (projectsQuery.data?.content || []).map((p) => ({
-                      value: String(p.id),
-                      label: `${p.projectCode} — ${p.name}`,
-                    })),
-                  } satisfies FilterFieldConfig,
-                ]
-              : []),
-          ]}
-          values={{
-            ...(status ? { status } : {}),
-            ...(projectFilter ? { projectId: String(projectFilter) } : {}),
-          }}
-          onApply={(next) => {
-            setStatus((next.status as InvoiceStatus) || '');
-            setProjectFilter(Number(next.projectId) || 0);
-            setPage(0);
-          }}
-        />
-      </div>
+        }
+      />
 
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        {listQuery.isLoading ? (
-          <Spinner />
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase text-slate-500">
-                  <tr>
-                    <th className="px-4 py-3">Invoice #</th>
-                    <th className="px-4 py-3">Client / Project</th>
-                    <th className="px-4 py-3">Dates</th>
-                    <th className="px-4 py-3">Total / Paid</th>
-                    <th className="px-4 py-3">Balance Due</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredInvoices.map((inv) => (
-                    <tr key={inv.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 font-mono font-semibold text-brand-700">{inv.invoiceNumber}</td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900">{inv.clientName}</div>
-                        <div className="text-xs text-slate-500">
-                          {inv.projectCode} — {inv.projectName}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-600">
-                        <div>Issue: {formatDate(inv.issueDate)}</div>
-                        <div>Due: {formatDate(inv.dueDate)}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900">
-                          {formatCurrency(inv.totalAmount, inv.currency)}
-                        </div>
-                        <div className="text-xs text-emerald-700">
-                          Paid: {formatCurrency(inv.amountPaid, inv.currency)}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 font-semibold text-slate-900">
-                        {formatCurrency(inv.balanceDue, inv.currency)}
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge value={inv.status} />
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            title="View Details & Payments"
-                            onClick={() => {
-                              setDetailId(inv.id);
-                              setPayAmount(inv.balanceDue);
-                            }}
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                          </Button>
-                          {canManage && inv.status === 'DRAFT' && (
-                            <Button variant="ghost" size="sm" title="Edit Draft" onClick={() => openEdit(inv)}>
-                              <Pencil className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            title="Download PDF"
-                            onClick={() =>
-                              invoicesApi
-                                .downloadPdf(inv.id, inv.invoiceNumber)
-                                .catch((err) => showToast(parseApiError(err).message, 'error'))
-                            }
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                  {filteredInvoices.length === 0 && (
+      {listQuery.isError ? (
+        <ErrorAlert
+          error={listQuery.error}
+          title="Failed to load invoices"
+          onRetry={() => listQuery.refetch()}
+        />
+      ) : (
+        <div className="surface-card overflow-hidden">
+          {listQuery.isLoading ? (
+            <SkeletonTable rows={6} columns={7} />
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="table-head">
                     <tr>
-                      <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
-                        No invoices found.
-                      </td>
+                      <th className="px-4 py-3">Invoice #</th>
+                      <th className="px-4 py-3">Client / Project</th>
+                      <th className="px-4 py-3">Dates</th>
+                      <th className="px-4 py-3">Total / Paid</th>
+                      <th className="px-4 py-3">Balance Due</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <Pagination page={listQuery.data?.page} onPageChange={setPage} />
-          </>
-        )}
-      </div>
+                  </thead>
+                  <tbody className="table-divide">
+                    {filteredInvoices.length === 0 ? (
+                      <tr>
+                        <td colSpan={7}>
+                          <EmptyState message="No invoices found." />
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredInvoices.map((inv) => (
+                        <tr key={inv.id} className="table-row-hover">
+                          <td className="px-4 py-3 font-mono font-semibold text-brand-700 dark:text-brand-400">
+                            {inv.invoiceNumber}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100">
+                              {inv.clientName}
+                            </div>
+                            <div className="text-xs text-slate-500 dark:text-slate-400">
+                              {inv.projectCode} — {inv.projectName}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
+                            <div>Issue: {formatDate(inv.issueDate)}</div>
+                            <div>Due: {formatDate(inv.dueDate)}</div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100">
+                              {formatCurrency(inv.totalAmount, inv.currency)}
+                            </div>
+                            <div className="text-xs text-emerald-700 dark:text-emerald-400">
+                              Paid: {formatCurrency(inv.amountPaid, inv.currency)}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">
+                            {formatCurrency(inv.balanceDue, inv.currency)}
+                          </td>
+                          <td className="px-4 py-3">
+                            <Badge value={inv.status} />
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                title="View Details & Payments"
+                                aria-label={`View invoice ${inv.invoiceNumber}`}
+                                onClick={() => {
+                                  setPayRef('');
+                                  setPayAmountInput(null);
+                                  setPayFieldErrors({});
+                                  setDetailId(inv.id);
+                                }}
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                              </Button>
+                              {canManage && inv.status === 'DRAFT' && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  title="Edit Draft"
+                                  aria-label={`Edit draft invoice ${inv.invoiceNumber}`}
+                                  onClick={() => openEdit(inv)}
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                title="Download PDF"
+                                aria-label={`Download PDF for invoice ${inv.invoiceNumber}`}
+                                onClick={() =>
+                                  invoicesApi
+                                    .downloadPdf(inv.id, inv.invoiceNumber)
+                                    .catch((err) => showToast(parseApiError(err).message, 'error'))
+                                }
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination page={listQuery.data?.page} onPageChange={setPage} />
+            </>
+          )}
+        </div>
+      )}
 
       {/* Create / Edit Draft Invoice Modal */}
       <Modal
@@ -382,17 +453,28 @@ export function InvoicesPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (invalidInvoiceDates) {
+              setFieldErrors({ dueDate: 'Due date cannot be earlier than issue date' });
+              showToast('Due date cannot be earlier than issue date', 'error');
+              return;
+            }
             if (invalidInvoiceAmount) {
+              setFieldErrors({ items: 'Invoice total and line item prices must be greater than 0' });
               showToast('Invoice total and line item prices must be greater than 0', 'error');
               return;
             }
+            setFieldErrors({});
             saveMutation.mutate(form);
           }}
           className="space-y-4"
         >
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="sm:col-span-2">
-              <label className="label-text">Project *</label>
+            <FormField
+              label="Project"
+              required
+              error={fieldErrors.projectId}
+              className="sm:col-span-2"
+            >
               {canReadProjects ? (
                 <select
                   required
@@ -401,7 +483,7 @@ export function InvoicesPage() {
                   className="input-field"
                 >
                   <option value="">Select project...</option>
-                  {projectsQuery.data?.content.map((p) => (
+                  {projectsQuery.data?.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.projectCode} — {p.name} ({p.clientName})
                     </option>
@@ -417,9 +499,8 @@ export function InvoicesPage() {
                   className="input-field"
                 />
               )}
-            </div>
-            <div>
-              <label className="label-text">Issue Date *</label>
+            </FormField>
+            <FormField label="Issue Date" required error={fieldErrors.issueDate}>
               <input
                 type="date"
                 required
@@ -427,17 +508,17 @@ export function InvoicesPage() {
                 onChange={(e) => setForm({ ...form, issueDate: e.target.value })}
                 className="input-field"
               />
-            </div>
-            <div>
-              <label className="label-text">Due Date *</label>
+            </FormField>
+            <FormField label="Due Date" required error={fieldErrors.dueDate}>
               <input
                 type="date"
                 required
+                min={form.issueDate || undefined}
                 value={form.dueDate}
                 onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
                 className="input-field"
               />
-            </div>
+            </FormField>
           </div>
 
           <div className="space-y-2">
@@ -458,11 +539,17 @@ export function InvoicesPage() {
                 Add Item
               </Button>
             </div>
+            {fieldErrors.items && (
+              <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                {fieldErrors.items}
+              </p>
+            )}
             {form.items.map((item, idx) => (
               <div key={idx} className="grid items-center gap-2 sm:grid-cols-12">
                 <input
                   required
                   placeholder="Item description"
+                  aria-label={`Line item ${idx + 1} description`}
                   value={item.description}
                   onChange={(e) => updateItem(idx, { description: e.target.value })}
                   className="input-field sm:col-span-6"
@@ -473,6 +560,7 @@ export function InvoicesPage() {
                   min="0.01"
                   step="0.01"
                   placeholder="Qty"
+                  aria-label={`Line item ${idx + 1} quantity`}
                   value={item.quantity}
                   onChange={(e) => updateItem(idx, { quantity: Number(e.target.value) })}
                   className="input-field sm:col-span-2"
@@ -483,6 +571,7 @@ export function InvoicesPage() {
                   min="0.01"
                   step="0.01"
                   placeholder="Unit Price"
+                  aria-label={`Line item ${idx + 1} unit price`}
                   value={item.unitPrice}
                   onChange={(e) => updateItem(idx, { unitPrice: Number(e.target.value) })}
                   className="input-field sm:col-span-3"
@@ -493,7 +582,9 @@ export function InvoicesPage() {
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="text-rose-600"
+                      title="Remove item"
+                      aria-label={`Remove line item ${idx + 1}`}
+                      className="text-rose-600 dark:text-rose-400"
                       onClick={() =>
                         setForm((prev) => ({
                           ...prev,
@@ -510,8 +601,7 @@ export function InvoicesPage() {
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="label-text">GST Rate (%)</label>
+            <FormField label="GST Rate (%)" error={fieldErrors.gstRate}>
               <input
                 type="number"
                 min="0"
@@ -521,56 +611,90 @@ export function InvoicesPage() {
                 onChange={(e) => setForm({ ...form, gstRate: Number(e.target.value) })}
                 className="input-field"
               />
-            </div>
-            <div className="rounded-xl bg-slate-50 p-3 text-right text-sm">
+            </FormField>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-right text-sm dark:border-slate-800 dark:bg-slate-800/50">
               {selectedProject && selectedProjectBudget > 0 && (
-                <div className="mb-1.5 space-y-0.5 border-b border-slate-200 pb-1.5 text-xs text-slate-600">
+                <div className="mb-1.5 space-y-0.5 border-b border-slate-200 pb-1.5 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-400">
                   <div>
-                    Project Budget: <strong>{formatCurrency(selectedProjectBudget, selectedProject.currency)}</strong>
+                    Project Budget:{' '}
+                    <strong className="text-slate-900 dark:text-slate-100">
+                      {formatCurrency(selectedProjectBudget, selectedProject.currency)}
+                    </strong>
                   </div>
                   <div>
-                    Already Invoiced: <strong>{formatCurrency(alreadyInvoiced, selectedProject.currency)}</strong> • Remaining:{' '}
-                    <strong className={remainingInvoiceBudget <= 0 ? 'text-rose-700' : 'text-emerald-700'}>
+                    Already Invoiced:{' '}
+                    <strong className="text-slate-900 dark:text-slate-100">
+                      {formatCurrency(alreadyInvoiced, selectedProject.currency)}
+                    </strong>{' '}
+                    • Remaining:{' '}
+                    <strong
+                      className={
+                        remainingInvoiceBudget <= 0
+                          ? 'text-rose-700 dark:text-rose-400'
+                          : 'text-emerald-700 dark:text-emerald-400'
+                      }
+                    >
                       {formatCurrency(remainingInvoiceBudget, selectedProject.currency)}
                     </strong>
                   </div>
                 </div>
               )}
-              <div className="text-slate-600">Subtotal: {formatCurrency(previewSubtotal, selectedProject?.currency)}</div>
-              <div className="text-slate-600">
+              <div className="text-slate-600 dark:text-slate-400">
+                Subtotal: {formatCurrency(previewSubtotal, selectedProject?.currency)}
+              </div>
+              <div className="text-slate-600 dark:text-slate-400">
                 GST ({form.gstRate ?? 18}%): {formatCurrency(previewGst, selectedProject?.currency)}
               </div>
-              <div className={`font-bold ${exceedsProjectBudget || invalidInvoiceAmount ? 'text-rose-700' : 'text-slate-900'}`}>
+              <div
+                className={`font-bold ${
+                  exceedsProjectBudget || invalidInvoiceAmount
+                    ? 'text-rose-700 dark:text-rose-400'
+                    : 'text-slate-900 dark:text-slate-100'
+                }`}
+              >
                 Total: {formatCurrency(previewTotal, selectedProject?.currency)}
               </div>
               {invalidInvoiceAmount && (
-                <div className="mt-1 text-xs font-semibold text-rose-600">
+                <div className="mt-1 text-xs font-semibold text-rose-600 dark:text-rose-400">
                   Invoice amount and each item unit price must be greater than 0.
                 </div>
               )}
+              {invalidInvoiceDates && (
+                <div className="mt-1 text-xs font-semibold text-rose-600 dark:text-rose-400">
+                  Due date cannot be earlier than issue date.
+                </div>
+              )}
               {exceedsProjectBudget && (
-                <div className="mt-1 text-xs font-semibold text-rose-600">
-                  Exceeds remaining project budget ({formatCurrency(remainingInvoiceBudget, selectedProject!.currency)})
+                <div className="mt-1 text-xs font-semibold text-rose-600 dark:text-rose-400">
+                  Exceeds remaining project budget (
+                  {formatCurrency(remainingInvoiceBudget, selectedProject!.currency)})
                 </div>
               )}
             </div>
           </div>
 
-          <div>
-            <label className="label-text">Notes</label>
+          <FormField label="Notes" error={fieldErrors.notes}>
             <textarea
               rows={2}
               value={form.notes}
               onChange={(e) => setForm({ ...form, notes: e.target.value })}
               className="input-field"
             />
-          </div>
+          </FormField>
 
           <div className="flex justify-end gap-2">
             <Button type="button" variant="secondary" onClick={() => setFormOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={saveMutation.isPending || exceedsProjectBudget || invalidInvoiceAmount}>
+            <Button
+              type="submit"
+              disabled={
+                saveMutation.isPending ||
+                exceedsProjectBudget ||
+                invalidInvoiceAmount ||
+                invalidInvoiceDates
+              }
+            >
               {saveMutation.isPending ? 'Saving...' : editing ? 'Update Draft' : 'Create Draft'}
             </Button>
           </div>
@@ -584,34 +708,48 @@ export function InvoicesPage() {
         title={invDetail ? `Invoice ${invDetail.invoiceNumber}` : 'Invoice Details'}
         size="xl"
       >
-        {detailQuery.isLoading || !invDetail ? (
-          <Spinner />
+        {detailQuery.isLoading ? (
+          <div className="space-y-4">
+            <SkeletonBlock className="h-24 w-full" />
+            <SkeletonTable rows={3} columns={4} />
+          </div>
+        ) : detailQuery.isError || !invDetail ? (
+          <ErrorAlert
+            error={detailQuery.error}
+            title="Unable to load invoice details"
+            onRetry={() => detailQuery.refetch()}
+          />
         ) : (
           <div className="space-y-5 text-sm">
-            <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl bg-slate-50 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/50">
               <div>
-                <div className="font-bold text-slate-900">{invDetail.clientName}</div>
-                <div className="text-xs text-slate-500">
+                <div className="font-bold text-slate-900 dark:text-slate-100">
+                  {invDetail.clientName}
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
                   GSTIN: {invDetail.clientGstTaxId || '—'} • Project: {invDetail.projectCode}
                 </div>
-                <div className="mt-1 text-xs text-slate-600">
+                <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                   Issue: {formatDate(invDetail.issueDate)} • Due: {formatDate(invDetail.dueDate)}
                 </div>
               </div>
               <div className="text-right">
                 <Badge value={invDetail.status} />
-                <div className="mt-2 text-lg font-bold text-slate-900">
+                <div className="mt-2 text-lg font-bold text-slate-900 dark:text-slate-100">
                   {formatCurrency(invDetail.totalAmount, invDetail.currency)}
                 </div>
-                <div className="text-xs text-slate-500">
-                  Balance Due: <strong>{formatCurrency(invDetail.balanceDue, invDetail.currency)}</strong>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  Balance Due:{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">
+                    {formatCurrency(invDetail.balanceDue, invDetail.currency)}
+                  </strong>
                 </div>
               </div>
             </div>
 
-            <div className="overflow-hidden rounded-xl border border-slate-200">
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 font-semibold uppercase text-slate-500">
+                <thead className="table-head">
                   <tr>
                     <th className="px-3 py-2">Description</th>
                     <th className="px-3 py-2 text-right">Qty</th>
@@ -619,9 +757,9 @@ export function InvoicesPage() {
                     <th className="px-3 py-2 text-right">Line Total</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="table-divide">
                   {invDetail.items.map((it) => (
-                    <tr key={it.id}>
+                    <tr key={it.id} className="text-slate-800 dark:text-slate-200">
                       <td className="px-3 py-2">{it.description}</td>
                       <td className="px-3 py-2 text-right font-mono">{it.quantity}</td>
                       <td className="px-3 py-2 text-right font-mono">
@@ -651,9 +789,13 @@ export function InvoicesPage() {
                 Download PDF
               </Button>
               {canManage && invDetail.status === 'DRAFT' && (
-                <Button size="sm" onClick={() => issueMutation.mutate(invDetail.id)}>
+                <Button
+                  size="sm"
+                  disabled={issueMutation.isPending || cancelMutation.isPending}
+                  onClick={() => issueMutation.mutate(invDetail.id)}
+                >
                   <Send className="h-3.5 w-3.5" />
-                  Issue Invoice
+                  {issueMutation.isPending ? 'Issuing...' : 'Issue Invoice'}
                 </Button>
               )}
               {canManage &&
@@ -663,11 +805,8 @@ export function InvoicesPage() {
                   <Button
                     variant="danger"
                     size="sm"
-                    onClick={() => {
-                      if (window.confirm(`Cancel invoice ${invDetail.invoiceNumber}?`)) {
-                        cancelMutation.mutate(invDetail.id);
-                      }
-                    }}
+                    disabled={issueMutation.isPending || cancelMutation.isPending}
+                    onClick={() => setCancelTarget(invDetail)}
                   >
                     <XCircle className="h-3.5 w-3.5" />
                     Cancel Invoice
@@ -683,53 +822,85 @@ export function InvoicesPage() {
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
+                    setPayFieldErrors({});
                     paymentMutation.mutate({
                       id: invDetail.id,
                       amountPaid: payAmount,
-                      paymentReference: payRef || undefined,
+                      paymentReference: payRef.trim() || undefined,
                     });
                   }}
-                  className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4"
+                  className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 dark:border-emerald-900/60 dark:bg-emerald-950/30"
                 >
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-bold uppercase text-emerald-800">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-bold uppercase text-emerald-800 dark:text-emerald-300">
                     <div className="flex items-center gap-1.5">
                       <IndianRupee className="h-3.5 w-3.5" />
                       Record Payment
                     </div>
                     {hasDetailBudgetCap && (
-                      <span className="font-normal normal-case text-slate-600">
+                      <span className="font-normal normal-case text-slate-600 dark:text-slate-400">
                         Project Budget Remaining:{' '}
-                        <strong className={remainingPaymentBudget <= 0 ? 'text-rose-700' : 'text-emerald-800'}>
+                        <strong
+                          className={
+                            remainingPaymentBudget <= 0
+                              ? 'text-rose-700 dark:text-rose-400'
+                              : 'text-emerald-800 dark:text-emerald-300'
+                          }
+                        >
                           {formatCurrency(remainingPaymentBudget, invDetail.currency)}
                         </strong>
                       </span>
                     )}
                   </div>
                   <div className="grid gap-3 sm:grid-cols-3">
-                    <input
-                      type="number"
-                      required
-                      min="0.01"
-                      max={maxAllowedPayment}
-                      step="0.01"
-                      value={payAmount}
-                      onChange={(e) => setPayAmount(Number(e.target.value))}
-                      placeholder="Amount"
-                      className="input-field"
-                    />
-                    <input
-                      value={payRef}
-                      onChange={(e) => setPayRef(e.target.value)}
-                      placeholder="UTR / Reference (optional)"
-                      className="input-field"
-                    />
-                    <Button type="submit" disabled={paymentMutation.isPending || exceedsPaymentBudget || maxAllowedPayment <= 0}>
+                    <div>
+                      <input
+                        type="number"
+                        required
+                        min="0.01"
+                        max={maxAllowedPayment}
+                        step="0.01"
+                        aria-label="Payment amount"
+                        value={payAmount}
+                        onChange={(e) => setPayAmountInput(Number(e.target.value))}
+                        placeholder="Amount"
+                        className="input-field"
+                      />
+                      {payFieldErrors.amountPaid && (
+                        <p className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-400">
+                          {payFieldErrors.amountPaid}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <input
+                        aria-label="Payment reference"
+                        value={payRef}
+                        onChange={(e) => setPayRef(e.target.value)}
+                        placeholder="UTR / Reference (optional)"
+                        className="input-field"
+                      />
+                      {payFieldErrors.paymentReference && (
+                        <p className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-400">
+                          {payFieldErrors.paymentReference}
+                        </p>
+                      )}
+                    </div>
+                    <Button
+                      type="submit"
+                      disabled={
+                        paymentMutation.isPending ||
+                        exceedsPaymentBudget ||
+                        maxAllowedPayment <= 0 ||
+                        payAmount <= 0
+                      }
+                    >
                       {paymentMutation.isPending ? 'Recording...' : 'Record Payment'}
                     </Button>
                   </div>
                   {exceedsPaymentBudget && (
-                    <div className="mt-2 text-xs font-semibold text-rose-700">
-                      Payment exceeds remaining project budget ({formatCurrency(remainingPaymentBudget, invDetail.currency)}).
+                    <div className="mt-2 text-xs font-semibold text-rose-700 dark:text-rose-400">
+                      Payment exceeds remaining project budget (
+                      {formatCurrency(remainingPaymentBudget, invDetail.currency)}).
                     </div>
                   )}
                 </form>
@@ -737,36 +908,59 @@ export function InvoicesPage() {
 
             {/* Payment History */}
             <div>
-              <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+              <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Payment History
               </h4>
               {paymentsQuery.isLoading ? (
-                <Spinner label="Loading payments..." />
+                <SkeletonBlock className="h-16 w-full" />
+              ) : paymentsQuery.isError ? (
+                <ErrorAlert
+                  error={paymentsQuery.error}
+                  title="Failed to load payments"
+                  onRetry={() => paymentsQuery.refetch()}
+                />
               ) : paymentsQuery.data && paymentsQuery.data.length > 0 ? (
-                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                <div className="table-divide rounded-xl border border-slate-200 dark:border-slate-800">
                   {paymentsQuery.data.map((pm) => (
-                    <div key={pm.id} className="flex items-center justify-between px-3 py-2 text-xs">
+                    <div
+                      key={pm.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                    >
                       <div>
-                        <span className="font-semibold text-slate-900">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">
                           {formatCurrency(pm.amountPaid, invDetail.currency)}
                         </span>
                         {pm.paymentReference && (
-                          <span className="ml-2 font-mono text-slate-500">Ref: {pm.paymentReference}</span>
+                          <span className="ml-2 font-mono text-slate-500 dark:text-slate-400">
+                            Ref: {pm.paymentReference}
+                          </span>
                         )}
                       </div>
-                      <div className="text-slate-500">
+                      <div className="text-slate-500 dark:text-slate-400">
                         {pm.recordedBy} • {formatDateTime(pm.paidAt)}
                       </div>
                     </div>
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-slate-500">No payments recorded yet.</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  No payments recorded yet.
+                </p>
               )}
             </div>
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={!!cancelTarget}
+        onClose={() => setCancelTarget(null)}
+        onConfirm={() => cancelTarget && cancelMutation.mutate(cancelTarget.id)}
+        title="Cancel Invoice"
+        message={`Are you sure you want to cancel invoice ${cancelTarget?.invoiceNumber || ''}?`}
+        confirmLabel="Cancel Invoice"
+        loading={cancelMutation.isPending}
+      />
     </div>
   );
 }

@@ -1,14 +1,19 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pencil, Plus, Search } from 'lucide-react';
+import { Pencil, Plus } from 'lucide-react';
 import { adminApi, type DepartmentPayload } from '../../api/admin.api';
-import { useAuth } from '../../context/AuthContext';
-import { useToast } from '../../components/ui/Toast';
+import { useAuth } from '../../context/authContextValue';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { ErrorAlert } from '../../components/ui/ErrorAlert';
 import { FilterMenu } from '../../components/ui/FilterMenu';
+import { FormField } from '../../components/ui/FormField';
 import { Modal } from '../../components/ui/Modal';
-import { Spinner } from '../../components/ui/Spinner';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { SkeletonTable } from '../../components/ui/Skeleton';
+import { useToast } from '../../context/toastContextValue';
+import { Toolbar } from '../../components/ui/Toolbar';
 import type { Department } from '../../types/erp';
 import { parseApiError } from '../../utils/format';
 
@@ -23,6 +28,7 @@ export function DepartmentsPage() {
   const [editing, setEditing] = useState<Department | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [form, setForm] = useState<DepartmentPayload>({
     code: '',
     name: '',
@@ -37,23 +43,32 @@ export function DepartmentsPage() {
 
   const saveMutation = useMutation({
     mutationFn: (payload: DepartmentPayload) =>
-      editing ? adminApi.updateDepartment(editing.id, payload) : adminApi.createDepartment(payload),
+      editing
+        ? adminApi.updateDepartment(editing.id, payload)
+        : adminApi.createDepartment(payload),
     onSuccess: () => {
       showToast(editing ? 'Department updated' : 'Department created', 'success');
+      setFieldErrors({});
       qc.invalidateQueries({ queryKey: ['admin', 'departments'] });
       setModalOpen(false);
     },
-    onError: (err) => showToast(parseApiError(err).message, 'error'),
+    onError: (err) => {
+      const parsed = parseApiError(err);
+      if (parsed.fieldErrors) setFieldErrors(parsed.fieldErrors);
+      showToast(parsed.message, 'error');
+    },
   });
 
   const openCreate = () => {
     setEditing(null);
+    setFieldErrors({});
     setForm({ code: '', name: '', description: '', active: true });
     setModalOpen(true);
   };
 
   const openEdit = (d: Department) => {
     setEditing(d);
+    setFieldErrors({});
     setForm({
       code: d.code,
       name: d.name,
@@ -63,59 +78,71 @@ export function DepartmentsPage() {
     setModalOpen(true);
   };
 
+  const filteredDepts = (deptsQuery.data || []).filter((d) => {
+    if (statusFilter === 'ACTIVE' && !d.active) return false;
+    if (statusFilter === 'INACTIVE' && d.active) return false;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      const hay = `${d.code} ${d.name} ${d.description || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Departments</h1>
-          <p className="text-sm text-slate-500">Manage organizational departments and active status.</p>
-        </div>
-        {canManage && (
-          <Button onClick={openCreate}>
-            <Plus className="h-4 w-4" />
-            New Department
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        title="Departments"
+        subtitle="Manage organizational departments and active status."
+        actions={
+          canManage && (
+            <Button onClick={openCreate}>
+              <Plus className="h-4 w-4" />
+              New Department
+            </Button>
+          )
+        }
+      />
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
-        <div className="relative w-full sm:w-72">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search department code, name, description..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="input-field pl-9"
+      <Toolbar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Search department code, name, description..."
+        rightSlot={
+          <FilterMenu
+            fields={[
+              {
+                key: 'status',
+                label: 'Status',
+                options: [
+                  { value: 'ACTIVE', label: 'Active' },
+                  { value: 'INACTIVE', label: 'Inactive' },
+                ],
+              },
+            ]}
+            values={{
+              ...(statusFilter !== 'ALL' ? { status: statusFilter } : {}),
+            }}
+            onApply={(next) => {
+              setStatusFilter((next.status as 'ACTIVE' | 'INACTIVE') || 'ALL');
+            }}
           />
-        </div>
-        <FilterMenu
-          fields={[
-            {
-              key: 'status',
-              label: 'Status',
-              options: [
-                { value: 'ACTIVE', label: 'Active' },
-                { value: 'INACTIVE', label: 'Inactive' },
-              ],
-            },
-          ]}
-          values={{
-            ...(statusFilter !== 'ALL' ? { status: statusFilter } : {}),
-          }}
-          onApply={(next) => {
-            setStatusFilter((next.status as 'ACTIVE' | 'INACTIVE') || 'ALL');
-          }}
-        />
-      </div>
+        }
+      />
 
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        {deptsQuery.isLoading ? (
-          <Spinner />
-        ) : (
+      {deptsQuery.isError ? (
+        <ErrorAlert
+          error={deptsQuery.error}
+          title="Failed to load departments"
+          onRetry={() => deptsQuery.refetch()}
+        />
+      ) : deptsQuery.isLoading ? (
+        <SkeletonTable rows={5} columns={canManage ? 5 : 4} />
+      ) : (
+        <div className="surface-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase text-slate-500">
+              <thead className="table-head">
                 <tr>
                   <th className="px-4 py-3">Code</th>
                   <th className="px-4 py-3">Name</th>
@@ -124,40 +151,49 @@ export function DepartmentsPage() {
                   {canManage && <th className="px-4 py-3 text-right">Actions</th>}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {deptsQuery.data
-                  ?.filter((d) => {
-                    if (statusFilter === 'ACTIVE' && !d.active) return false;
-                    if (statusFilter === 'INACTIVE' && d.active) return false;
-                    if (search.trim()) {
-                      const q = search.trim().toLowerCase();
-                      const hay = `${d.code} ${d.name} ${d.description || ''}`.toLowerCase();
-                      if (!hay.includes(q)) return false;
-                    }
-                    return true;
-                  })
-                  .map((d) => (
-                  <tr key={d.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-mono font-semibold text-slate-900">{d.code}</td>
-                    <td className="px-4 py-3 font-semibold text-slate-900">{d.name}</td>
-                    <td className="px-4 py-3 text-slate-600">{d.description || '—'}</td>
-                    <td className="px-4 py-3">
-                      <Badge value={d.active ? 'ACTIVE' : 'INACTIVE'} />
+              <tbody className="table-divide">
+                {filteredDepts.length === 0 ? (
+                  <tr>
+                    <td colSpan={canManage ? 5 : 4}>
+                      <EmptyState message="No departments found." />
                     </td>
-                    {canManage && (
-                      <td className="px-4 py-3 text-right">
-                        <Button variant="ghost" size="sm" onClick={() => openEdit(d)}>
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Button>
-                      </td>
-                    )}
                   </tr>
-                ))}
+                ) : (
+                  filteredDepts.map((d) => (
+                    <tr key={d.id} className="table-row-hover">
+                      <td className="px-4 py-3 font-mono font-semibold text-slate-900 dark:text-white">
+                        {d.code}
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
+                        {d.name}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400">
+                        {d.description || '—'}
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge value={d.active ? 'ACTIVE' : 'INACTIVE'} />
+                      </td>
+                      {canManage && (
+                        <td className="px-4 py-3 text-right">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Edit ${d.name}`}
+                            title="Edit department"
+                            onClick={() => openEdit(d)}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                        </td>
+                      )}
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       <Modal
         open={modalOpen}
@@ -167,12 +203,17 @@ export function DepartmentsPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            saveMutation.mutate(form);
+            setFieldErrors({});
+            saveMutation.mutate({
+              ...form,
+              code: form.code.trim().toUpperCase(),
+              name: form.name.trim(),
+              description: form.description?.trim() || undefined,
+            });
           }}
           className="space-y-4"
         >
-          <div>
-            <label className="label-text">Department Code *</label>
+          <FormField label="Department Code" required error={fieldErrors.code}>
             <input
               required
               disabled={!!editing}
@@ -181,27 +222,25 @@ export function DepartmentsPage() {
               placeholder="ENG"
               className="input-field font-mono uppercase"
             />
-          </div>
-          <div>
-            <label className="label-text">Name *</label>
+          </FormField>
+          <FormField label="Name" required error={fieldErrors.name}>
             <input
               required
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               className="input-field"
             />
-          </div>
-          <div>
-            <label className="label-text">Description</label>
+          </FormField>
+          <FormField label="Description" error={fieldErrors.description}>
             <textarea
               rows={2}
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
               className="input-field"
             />
-          </div>
+          </FormField>
           {editing && (
-            <label className="flex items-center gap-2 text-sm text-slate-700">
+            <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200">
               <input
                 type="checkbox"
                 checked={form.active ?? true}

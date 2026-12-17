@@ -1,4 +1,5 @@
 import { api, unwrap } from './client';
+import { downloadBlobFile } from '../utils/download';
 import type {
   AnnouncementCategory,
   AnnouncementResponse,
@@ -112,14 +113,7 @@ export const hrApi = {
     unwrap(api.post(`/hr/payroll/${id}/recalculate`)) as Promise<PayrollResponse>,
   downloadPayslipPdf: async (id: number, slipNumber: string) => {
     const response = await api.get(`/hr/payroll/${id}/pdf`, { responseType: 'blob' });
-    const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `${slipNumber}.pdf`);
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(url);
+    downloadBlobFile(response.data, `${slipNumber}.pdf`);
   },
 
   // Announcements & Documents
