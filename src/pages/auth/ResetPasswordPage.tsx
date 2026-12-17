@@ -12,7 +12,6 @@ import { parseApiError } from '../../utils/format';
 
 const resetSchema = z
   .object({
-    token: z.string().trim().min(1, 'Reset token is required'),
     newPassword: z
       .string()
       .min(8, 'Password must be at least 8 characters')
@@ -31,6 +30,7 @@ export function ResetPasswordPage() {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const token = searchParams.get('token')?.trim() ?? '';
 
   const {
     register,
@@ -39,7 +39,6 @@ export function ResetPasswordPage() {
   } = useForm<ResetFormValues>({
     resolver: zodResolver(resetSchema),
     defaultValues: {
-      token: searchParams.get('token') || '',
       newPassword: '',
       confirmPassword: '',
     },
@@ -49,7 +48,7 @@ export function ResetPasswordPage() {
     setErrorMsg(null);
     try {
       await authApi.resetPassword({
-        token: values.token.trim(),
+        token,
         newPassword: values.newPassword,
       });
       showToast('Password reset successful. Please sign in.', 'success');
@@ -67,8 +66,17 @@ export function ResetPasswordPage() {
           <h1 className="text-xl font-bold text-slate-900">Reset Password</h1>
         </div>
         <p className="text-sm text-slate-500">
-          Set a new password (8 to 64 characters) using your recovery token.
+          Set a new password (8 to 64 characters) to complete your password reset.
         </p>
+
+        {!token && (
+          <div
+            role="alert"
+            className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+          >
+            This reset link is invalid or missing its token. Request a new reset link to continue.
+          </div>
+        )}
 
         {errorMsg && (
           <div
@@ -79,42 +87,38 @@ export function ResetPasswordPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit(onSubmit)} noValidate className="mt-5 space-y-4">
-          <FormField label="Reset Token" required error={errors.token?.message}>
-            <input
-              type="text"
-              placeholder="Paste token from email"
-              {...register('token')}
-              className="input-field font-mono text-xs"
-            />
-          </FormField>
+        {token && (
+          <form onSubmit={handleSubmit(onSubmit)} noValidate className="mt-5 space-y-4">
+            <FormField label="New Password" required error={errors.newPassword?.message}>
+              <input
+                type="password"
+                autoComplete="new-password"
+                {...register('newPassword')}
+                className="input-field"
+              />
+            </FormField>
 
-          <FormField label="New Password" required error={errors.newPassword?.message}>
-            <input
-              type="password"
-              autoComplete="new-password"
-              {...register('newPassword')}
-              className="input-field"
-            />
-          </FormField>
+            <FormField label="Confirm New Password" required error={errors.confirmPassword?.message}>
+              <input
+                type="password"
+                autoComplete="new-password"
+                {...register('confirmPassword')}
+                className="input-field"
+              />
+            </FormField>
 
-          <FormField label="Confirm New Password" required error={errors.confirmPassword?.message}>
-            <input
-              type="password"
-              autoComplete="new-password"
-              {...register('confirmPassword')}
-              className="input-field"
-            />
-          </FormField>
-
-          <Button type="submit" disabled={isSubmitting} className="w-full py-2.5">
-            {isSubmitting ? 'Resetting...' : 'Reset Password'}
-          </Button>
-        </form>
+            <Button type="submit" disabled={isSubmitting} className="w-full py-2.5">
+              {isSubmitting ? 'Resetting...' : 'Reset Password'}
+            </Button>
+          </form>
+        )}
 
         <div className="mt-5 text-center">
-          <Link to="/login" className="text-xs font-semibold text-brand-700 hover:underline">
-            Return to Sign In
+          <Link
+            to={token ? '/login' : '/forgot-password'}
+            className="text-xs font-semibold text-brand-700 hover:underline"
+          >
+            {token ? 'Return to Sign In' : 'Request a new reset link'}
           </Link>
         </div>
       </div>
