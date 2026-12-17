@@ -2,16 +2,201 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --brand-50-rgb: 239 241 255;
+  --brand-100-rgb: 229 221 252;
+  --brand-200-rgb: 206 190 248;
+  --brand-300-rgb: 179 149 242;
+  --brand-500-rgb: 160 116 232;
+  --brand-600-rgb: 146 95 226;
+  --brand-700-rgb: 122 68 209;
+  --brand-900-rgb: 67 29 133;
+  --brand-on-primary: #ffffff;
+
+  --accent-50-rgb: 239 241 255;
+  --accent-100-rgb: 229 221 252;
+  --accent-200-rgb: 206 190 248;
+  --accent-300-rgb: 179 149 242;
+  --accent-500-rgb: 160 116 232;
+  --accent-600-rgb: 146 95 226;
+  --accent-700-rgb: 109 40 217;
+  --accent-900-rgb: 67 29 133;
+
+  --sidebar-bg: #925fe2;
+  --sidebar-border: #7e4cd2;
+  --sidebar-brand-text: #ffffff;
+  --sidebar-text: #f7f3ff;
+  --sidebar-muted: #e9ddff;
+  --sidebar-hover-bg: #7e4cd2;
+  --sidebar-active-bg: #23153d;
+  --sidebar-active-text: #ffffff;
+  --sidebar-input-bg: rgb(35 21 61 / 0.35);
+  --sidebar-input-border: rgb(255 255 255 / 0.28);
+  --sidebar-logout-text: #ffe4e6;
+  --sidebar-logout-hover-bg: rgb(35 21 61 / 0.35);
+  --sidebar-pill-radius: 0.75rem;
+
+  --surface-page: #eff1ff;
+  --surface-card: #fffeff;
+  --surface-tint: #f5f3ff;
+  --radius-card: 1rem;
+  --shadow-card: 0 1px 3px 0 rgb(49 27 92 / 0.08), 0 1px 2px -1px rgb(49 27 92 / 0.05);
+}
+
 @layer base {
   body {
-    @apply bg-slate-50 text-slate-900;
+    background-color: var(--surface-page);
+    @apply font-sans text-slate-900 antialiased transition-colors duration-200;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-heading {
+    @apply font-display;
   }
 }
 
-.input-field {
-  @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 shadow-sm transition focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/20 disabled:bg-slate-100 disabled:text-slate-500;
+@layer components {
+  .input-field {
+    @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm leading-5 text-slate-900 placeholder-slate-400 shadow-sm transition focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/20 disabled:bg-slate-100 disabled:text-slate-500;
+  }
+
+  .label-text {
+    @apply mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600;
+  }
+
+  .surface-card {
+    background-color: var(--surface-card);
+    @apply rounded-card border border-slate-200/90 shadow-card;
+  }
+
+  .surface-card-tinted {
+    background-color: var(--surface-tint);
+    @apply rounded-card border border-brand-200/70 shadow-card;
+  }
+
+  .table-head {
+    @apply border-b border-slate-200 bg-slate-50/90 text-xs font-semibold uppercase text-slate-500;
+  }
+
+  .table-divide {
+    @apply divide-y divide-slate-100;
+  }
+
+  .table-row-hover {
+    @apply transition-colors hover:bg-slate-50/70;
+  }
 }
 
-.label-text {
-  @apply mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600;
+.sidebar-nav-link:hover {
+  background-color: var(--sidebar-hover-bg);
+}
+
+.sidebar-logout-btn {
+  color: var(--sidebar-logout-text);
+  border-radius: var(--sidebar-pill-radius);
+}
+
+.sidebar-logout-btn:hover {
+  background-color: var(--sidebar-logout-hover-bg);
+}
+
+/* Sleek, minimal scrollbars across content and sidebar */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(148 163 184 / 0.45) transparent;
+  }
+
+  .sidebar-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--sidebar-text) 28%, transparent) transparent;
+  }
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: rgb(148 163 184 / 0.45);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(100 116 139 / 0.65);
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: color-mix(in srgb, var(--sidebar-text) 28%, transparent);
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--sidebar-text) 48%, transparent);
+}
+
+.sidebar-scroll::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.bg-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgb(148 163 184 / 0.16),
+    rgb(148 163 184 / 0.16) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+}
+
+@media print {
+  * {
+    transform: none !important;
+  }
+
+  body * {
+    visibility: hidden;
+  }
+
+  .payslip-print-area,
+  .payslip-print-area * {
+    visibility: visible;
+  }
+
+  .payslip-print-area {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 100%;
+    padding: 1.5rem;
+    background: #ffffff;
+    color: #0f172a;
+  }
+
+  .no-print {
+    display: none !important;
+  }
 }

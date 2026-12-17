@@ -1,50 +1,75 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
 import { KeyRound } from 'lucide-react';
 import { authApi } from '../../api/auth.api';
 import { Button } from '../../components/ui/Button';
-import { useToast } from '../../components/ui/Toast';
+import { FormField } from '../../components/ui/FormField';
+import { useToast } from '../../context/toastContextValue';
 import { parseApiError } from '../../utils/format';
+
+const resetSchema = z
+  .object({
+    token: z.string().trim().min(1, 'Reset token is required'),
+    newPassword: z
+      .string()
+      .min(8, 'Password must be at least 8 characters')
+      .max(64, 'Password must not exceed 64 characters'),
+    confirmPassword: z.string().min(1, 'Please confirm your new password'),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    path: ['confirmPassword'],
+    message: 'Passwords do not match',
+  });
+
+type ResetFormValues = z.infer<typeof resetSchema>;
 
 export function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { showToast } = useToast();
 
-  const token = searchParams.get('token')?.trim() || '';
+  const [token, setToken] = useState(searchParams.get('token') || '');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<ResetFormValues>({
+    resolver: zodResolver(resetSchema),
+    defaultValues: {
+      token: searchParams.get('token') || '',
+      newPassword: '',
+      confirmPassword: '',
+    },
+  });
+
+  const onSubmit = async (values: ResetFormValues) => {
     setErrorMsg(null);
     if (newPassword !== confirmPassword) {
       setErrorMsg('Passwords do not match');
       return;
     }
-    if (!token) {
-      setErrorMsg('Reset token is missing or invalid');
-      return;
-    }
     setSubmitting(true);
     try {
-      await authApi.resetPassword({ token, newPassword });
+      await authApi.resetPassword({ token: token.trim(), newPassword });
       showToast('Password reset successful. Please sign in.', 'success');
       navigate('/login');
     } catch (err) {
       setErrorMsg(parseApiError(err).message);
-    } finally {
-      setSubmitting(false);
     }
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-900 via-slate-800 to-brand-900 p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-2xl">
+    <div className="flex min-h-screen items-center justify-center bg-[#EFF1FF] p-4">
+      <div className="w-full max-w-md rounded-2xl border border-slate-200/90 bg-[#FFFEFF] p-6 shadow-xl sm:p-8">
         <div className="mb-4 flex items-center gap-2.5">
-          <KeyRound className="h-6 w-6 text-brand-600" />
+          <KeyRound className="h-6 w-6 text-brand-700" />
           <h1 className="text-xl font-bold text-slate-900">Reset Password</h1>
         </div>
         <p className="text-sm text-slate-500">
@@ -52,44 +77,52 @@ export function ResetPasswordPage() {
         </p>
 
         {errorMsg && (
-          <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          <div
+            role="alert"
+            className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+          >
             {errorMsg}
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
-            <label className="label-text">New Password</label>
+            <label className="label-text">Reset Token</label>
             <input
-              type="password"
+              type="text"
               required
-              minLength={8}
-              maxLength={64}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="input-field"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder="Paste token from email"
+              className="input-field font-mono text-xs"
             />
           </div>
           <div>
-            <label className="label-text">Confirm New Password</label>
+            <label className="label-text">New Password</label>
             <input
               type="password"
-              required
-              minLength={8}
-              maxLength={64}
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
+              autoComplete="new-password"
+              {...register('newPassword')}
               className="input-field"
             />
-          </div>
+          </FormField>
 
-          <Button type="submit" disabled={submitting} className="w-full py-2.5">
-            {submitting ? 'Resetting...' : 'Reset Password'}
+          <FormField label="Confirm New Password" required error={errors.confirmPassword?.message}>
+            <input
+              type="password"
+              autoComplete="new-password"
+              {...register('confirmPassword')}
+              className="input-field"
+            />
+          </FormField>
+
+          <Button type="submit" disabled={isSubmitting} className="w-full py-2.5">
+            {isSubmitting ? 'Resetting...' : 'Reset Password'}
           </Button>
         </form>
 
         <div className="mt-5 text-center">
-          <Link to="/login" className="text-xs font-semibold text-brand-600 hover:text-brand-700">
+          <Link to="/login" className="text-xs font-semibold text-brand-700 hover:underline">
             Return to Sign In
           </Link>
         </div>
