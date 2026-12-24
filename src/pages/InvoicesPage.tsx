@@ -70,12 +70,13 @@ export function InvoicesPage() {
   const [payFieldErrors, setPayFieldErrors] = useState<Record<string, string>>({});
 
   const listQuery = useQuery({
-    queryKey: ['invoices', { page, status, search: debouncedSearch }],
+    queryKey: ['invoices', { page, status, projectId: projectFilter, search: debouncedSearch }],
     queryFn: () =>
       invoicesApi.list({
         page,
         size: 20,
         status: status || undefined,
+        projectId: projectFilter || undefined,
         search: debouncedSearch.trim() || undefined,
       }),
   });
@@ -86,10 +87,7 @@ export function InvoicesPage() {
     enabled: canReadProjects,
   });
 
-  const filteredInvoices = (listQuery.data?.content || []).filter((inv) => {
-    if (projectFilter && inv.projectId !== projectFilter) return false;
-    return true;
-  });
+  const filteredInvoices = listQuery.data?.content || [];
 
   const formProjectInvoicesQuery = useQuery({
     queryKey: ['invoices', 'by-project-all', form.projectId],
@@ -303,7 +301,6 @@ export function InvoicesPage() {
                     {
                       key: 'projectId',
                       label: 'Project',
-                      pageOnly: true,
                       options: (projectsQuery.data || []).map((p) => ({
                         value: String(p.id),
                         label: `${p.projectCode} — ${p.name}`,

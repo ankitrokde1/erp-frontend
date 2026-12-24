@@ -22,6 +22,22 @@ export type HrDocumentType =
   | 'EXPERIENCE_LETTER'
   | 'ONBOARDING_DOC'
   | 'OTHER';
+export type QaTestCaseStatus = 'PENDING' | 'PASSED' | 'FAILED';
+export type OnboardingStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'SKIPPED';
+export type MeetingType =
+  | 'STANDUP'
+  | 'SPRINT_REVIEW'
+  | 'CLIENT_SYNC'
+  | 'COMPANY_EVENT'
+  | 'ONE_ON_ONE'
+  | 'OTHER';
+export type WebsiteLeadStatus =
+  | 'NEW'
+  | 'CONTACTED'
+  | 'QUALIFIED'
+  | 'CONVERTED'
+  | 'SPAM'
+  | 'ARCHIVED';
 
 export interface ApiResponse<T> {
   success: boolean;
@@ -58,9 +74,13 @@ export interface UserSummary {
 export interface AuthResponse {
   accessToken: string | null;
   refreshToken: string | null;
-  tokenType: string;
-  expiresInMs: number;
-  user: UserSummary;
+  tokenType: string | null;
+  expiresInMs: number | null;
+  otpRequired?: boolean;
+  challengeToken?: string | null;
+  otpExpiresInSeconds?: number | null;
+  maskedEmail?: string | null;
+  user: UserSummary | null;
 }
 
 export interface UserResponse {
@@ -72,6 +92,7 @@ export interface UserResponse {
   designation: string | null;
   departmentCode: string | null;
   departmentName: string | null;
+  branch?: string | null;
   joiningDate: string | null;
   exitDate: string | null;
   employmentType: EmploymentType;
@@ -136,6 +157,10 @@ export interface ClientResponse {
   contactPhone: string | null;
   billingAddress: string | null;
   status: ClientStatus;
+  showOnPortfolio?: boolean;
+  logoUrl?: string | null;
+  websiteUrl?: string | null;
+  displayOrder?: number;
   createdAt: string;
   createdBy: string;
 }
@@ -157,6 +182,12 @@ export interface ProjectResponse {
   startDate: string | null;
   targetEndDate: string | null;
   status: ProjectStatus;
+  showOnPortfolio?: boolean;
+  publicSummary?: string | null;
+  techStack?: string | null;
+  thumbnailUrl?: string | null;
+  caseStudyUrl?: string | null;
+  displayOrder?: number;
   createdAt: string;
   createdBy: string;
 }
@@ -176,7 +207,11 @@ export interface TaskResponse {
   estimatedHours: number | null;
   loggedHours: number;
   dueDate: string | null;
+  sprintId?: number | null;
+  sprintName?: string | null;
+  storyPoints?: number | null;
   createdAt: string;
+  updatedAt?: string | null;
   updatedBy: string | null;
 }
 
@@ -283,6 +318,20 @@ export interface InvoicePaymentResponse {
   paidAt: string;
 }
 
+export interface PreviousMonthSummary {
+  month: string;
+  activeEmployees: number | null;
+  activeClients: number | null;
+  activeProjects: number | null;
+  tasksCreated: number | null;
+  tasksCompleted: number | null;
+  totalBilledAmount: number | null;
+  totalCollectedAmount: number | null;
+  totalLoggedHours: number | null;
+  billableLoggedHours: number | null;
+  myLoggedHours: number | null;
+}
+
 export interface DashboardSummaryResponse {
   activeEmployees: number | null;
   activeClients: number | null;
@@ -304,6 +353,9 @@ export interface DashboardSummaryResponse {
   myLoggedHours: number | null;
   myPendingLeaveRequests: number | null;
   myAvailableLeaveDays: number | null;
+  selectedMonth?: string | null;
+  comparisonMonth?: string | null;
+  previousMonth?: PreviousMonthSummary | null;
 }
 
 export interface HolidayResponse {
@@ -319,12 +371,16 @@ export interface AttendanceResponse {
   employeeId: number;
   employeeCode: string;
   employeeName: string;
+  departmentCode?: string | null;
+  departmentName?: string | null;
   workDate: string;
   checkInAt: string | null;
   checkOutAt: string | null;
   workMode: WorkMode;
   status: AttendanceStatus;
   workHours: number;
+  lateArrival?: boolean | null;
+  overtimeHours?: number | null;
   notes: string | null;
   markedBy?: string | null;
   updatedAt?: string | null;
@@ -392,10 +448,159 @@ export interface HrDocumentResponse {
   docType: HrDocumentType;
   title: string;
   documentUrl: string | null;
+  fileName?: string | null;
+  contentType?: string | null;
+  fileSize?: number | null;
+  hasFile?: boolean;
   referenceCode: string | null;
   verified: boolean;
   verifiedBy: string | null;
   verifiedAt: string | null;
   notes: string | null;
   createdAt: string;
+}
+
+export interface NotificationResponse {
+  id: number;
+  type: string;
+  title: string;
+  message: string;
+  linkPath: string | null;
+  read: boolean;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface TaskCommentResponse {
+  id: number;
+  taskId: number;
+  authorId: number;
+  authorName: string;
+  authorEmployeeCode: string;
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskActivityDayResponse {
+  date: string;
+  created: number;
+  inProgress: number;
+  completed: number;
+}
+
+export interface QaTestCaseResponse {
+  id: number;
+  taskId: number;
+  taskKey: string;
+  taskTitle: string;
+  title: string;
+  description: string | null;
+  status: QaTestCaseStatus;
+  executedById: number | null;
+  executedByName: string | null;
+  executedAt: string | null;
+  createdAt: string;
+}
+
+export interface SupportSlaPolicyResponse {
+  id: number;
+  priority: TaskPriority;
+  firstResponseMinutes: number;
+  resolutionHours: number;
+  targetCompliancePercent: number;
+  actualCompliancePercent: number;
+  totalTickets: number;
+  breachedTickets: number;
+}
+
+export interface SprintVelocityResponse {
+  id: number;
+  projectId: number;
+  projectCode: string;
+  sprintName: string;
+  startDate: string;
+  endDate: string;
+  plannedPoints: number;
+  completedPoints: number;
+  status: string;
+}
+
+export interface MeetingResponse {
+  id: number;
+  title: string;
+  meetingType: MeetingType;
+  startTime: string;
+  endTime: string;
+  projectId: number | null;
+  projectName: string | null;
+  organizerId: number;
+  organizerName: string;
+  meetingLink: string | null;
+  notes: string | null;
+}
+
+export interface MonthlyPayrollTrend {
+  year: number;
+  month: number;
+  periodLabel: string;
+  slipCount: number;
+  paidCount: number;
+  totalGrossSalary: number;
+  totalNetSalary: number;
+}
+
+export interface PayrollCostBreakdownItem {
+  name: string;
+  employeeCount: number;
+  totalGrossSalary: number;
+  totalNetSalary: number;
+}
+
+export interface PayrollSummaryResponse {
+  year: number;
+  month: number;
+  months: number;
+  totalSlips: number;
+  paidSlips: number;
+  totalGrossSalary: number;
+  totalNetSalary: number;
+  totalDeductions: number;
+  monthlyTrend: MonthlyPayrollTrend[];
+  byBranch: PayrollCostBreakdownItem[];
+  byDepartment: PayrollCostBreakdownItem[];
+}
+
+export interface OnboardingTaskResponse {
+  id: number;
+  userId: number;
+  employeeCode: string;
+  employeeName: string;
+  title: string;
+  category: string | null;
+  status: OnboardingStatus;
+  dueDate: string | null;
+  completedAt: string | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface WebsiteLeadResponse {
+  id: number;
+  referenceCode: string;
+  companyName: string;
+  contactPerson: string;
+  contactEmail: string;
+  contactPhone: string | null;
+  industry: string | null;
+  projectSummary: string;
+  source: string;
+  status: WebsiteLeadStatus;
+  internalNotes: string | null;
+  convertedClientId: number | null;
+  convertedClientCode: string | null;
+  convertedAt: string | null;
+  convertedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
 }

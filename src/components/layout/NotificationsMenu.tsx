@@ -1,64 +1,41 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
-  AlertTriangle,
   Bell,
+  Briefcase,
   CalendarDays,
-  CalendarRange,
   CheckCheck,
   CheckCircle2,
-  FileWarning,
-  Megaphone,
-  Sparkles,
+  ClipboardList,
+  MessageSquare,
 } from 'lucide-react';
-import { hrApi } from '../../api/hr.api';
-import { invoicesApi } from '../../api/invoices.api';
-import { leavesApi } from '../../api/leaves.api';
-import { tasksApi } from '../../api/tasks.api';
+import { notificationsApi } from '../../api/notifications.api';
 import { useAuth } from '../../context/authContextValue';
-import { useWithSeedFallback } from '../../hooks/useWithSeedFallback';
-import { getSeedNotifications } from '../../seed/devQaSupportSeed';
-import type { DerivedNotificationItem } from '../../seed/types';
-import { addDaysIso, getLocalTodayIso } from '../../utils/date';
-import { formatDate } from '../../utils/format';
-import { DemoBadge } from '../ui/DemoBadge';
+import { useToast } from '../../context/toastContextValue';
+import type { NotificationResponse } from '../../types/erp';
+import { formatDateTime, parseApiError } from '../../utils/format';
 
-const CATEGORY_ICON: Record<
-  DerivedNotificationItem['category'],
-  React.ComponentType<{ className?: string }>
-> = {
-  TASK: AlertTriangle,
-  LEAVE: CalendarDays,
-  ATTENDANCE: CheckCircle2,
-  INVOICE: FileWarning,
-  ANNOUNCEMENT: Megaphone,
-  HOLIDAY: CalendarRange,
-  SYSTEM: Sparkles,
-};
-
-function readStoredReadIds(storageKey: string): string[] {
-  try {
-    const raw = window.localStorage.getItem(storageKey);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
+function getNotificationIcon(type: string) {
+  const upper = type.toUpperCase();
+  if (upper.includes('COMMENT')) return MessageSquare;
+  if (upper.includes('LEAVE')) return CalendarDays;
+  if (upper.includes('REG')) return CheckCircle2;
+  if (upper.includes('LEAD')) return Briefcase;
+  return ClipboardList;
 }
 
 export function NotificationsMenu() {
-  const { user, activeRole, hasPermission } = useAuth();
+  const { isAuthenticated } = useAuth();
+  const { showToast } = useToast();
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const prefersReduced = useReducedMotion();
 
   const [open, setOpen] = useState(false);
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-
-  const storageKey = `veridoxa_notif_read_${user?.id ?? 'anon'}`;
-  const [readIds, setReadIds] = useState<string[]>(() => readStoredReadIds(storageKey));
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -77,193 +54,47 @@ export function NotificationsMenu() {
     };
   }, []);
 
-  const todayIso = getLocalTodayIso();
-  const horizonIso = addDaysIso(todayIso, 14);
-  const currentYear = new Date().getFullYear();
-
-  const canTasks = hasPermission('PROJECT_READ') || hasPermission('TASK_UPDATE');
-  const canLeaves = hasPermission('LEAVE_APPROVE');
-  const canBilling = hasPermission('BILLING_READ');
-  const canHrManage = hasPermission('HR_MANAGE');
-
-  const myTasksQuery = useQuery({
-    queryKey: ['notif', 'tasks-my'],
-    queryFn: () => tasksApi.listMy({ page: 0, size: 50 }),
-    enabled: canTasks,
-    staleTime: 60_000,
+  const unreadCountQuery = useQuery({
+    queryKey: ['notifications', 'unread-count'],
+    queryFn: notificationsApi.getUnreadCount,
+    enabled: isAuthenticated,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
   });
 
-  const pendingLeavesQuery = useQuery({
-    queryKey: ['notif', 'leaves-pending'],
-    queryFn: () => leavesApi.listAll({ status: 'PENDING', page: 0, size: 10 }),
-    enabled: canLeaves,
-    staleTime: 60_000,
+  const listQuery = useQuery({
+    queryKey: ['notifications', 'list', { unreadOnly }],
+    queryFn: () => notificationsApi.list({ unreadOnly: unreadOnly || undefined, page: 0, size: 25 }),
+    enabled: isAuthenticated && open,
+    staleTime: 15_000,
   });
 
-  const pendingRegsQuery = useQuery({
-    queryKey: ['notif', 'regs-pending'],
-    queryFn: () => hrApi.listAllRegularizations({ status: 'PENDING', page: 0, size: 10 }),
-    enabled: canLeaves || canHrManage,
-    staleTime: 60_000,
+  const markReadMutation = useMutation({
+    mutationFn: (id: number) => notificationsApi.markRead(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['notifications'] });
+    },
+    onError: (err) => showToast(parseApiError(err).message, 'error'),
   });
 
-  const overdueInvoicesQuery = useQuery({
-    queryKey: ['notif', 'invoices-overdue'],
-    queryFn: () => invoicesApi.list({ status: 'OVERDUE', page: 0, size: 10 }),
-    enabled: canBilling,
-    staleTime: 60_000,
+  const markAllReadMutation = useMutation({
+    mutationFn: notificationsApi.markAllRead,
+    onSuccess: () => {
+      showToast('All notifications marked as read.', 'success');
+      void qc.invalidateQueries({ queryKey: ['notifications'] });
+    },
+    onError: (err) => showToast(parseApiError(err).message, 'error'),
   });
 
-  const announcementsQuery = useQuery({
-    queryKey: ['hr', 'announcements'],
-    queryFn: () => hrApi.listAnnouncements(),
-    staleTime: 2 * 60_000,
-  });
+  const unreadCount = unreadCountQuery.data?.unreadCount ?? 0;
+  const items: NotificationResponse[] = listQuery.data?.content ?? [];
 
-  const holidaysQuery = useQuery({
-    queryKey: ['hr', 'holidays', currentYear],
-    queryFn: () => hrApi.listHolidays(currentYear),
-    staleTime: 5 * 60_000,
-  });
-
-  const seedFeed = useWithSeedFallback<DerivedNotificationItem[]>({
-    endpointKey: 'NOTIFICATIONS_FEED',
-    queryKey: ['notif', 'seed', activeRole],
-    seedFn: () => getSeedNotifications(activeRole),
-  });
-
-  const tasksList = myTasksQuery.data?.content;
-  const pendingLeaves = pendingLeavesQuery.data?.page.totalElements ?? 0;
-  const pendingRegs = pendingRegsQuery.data?.page.totalElements ?? 0;
-  const overdueCount = overdueInvoicesQuery.data?.page.totalElements ?? 0;
-  const holidaysList = holidaysQuery.data;
-  const announcementsList = announcementsQuery.data;
-  const seedNotifications = seedFeed.isSeed ? seedFeed.data : undefined;
-
-  const items = useMemo<DerivedNotificationItem[]>(() => {
-    const feed: DerivedNotificationItem[] = [];
-
-    // 1. Real overdue or due-today tasks
-    for (const t of tasksList ?? []) {
-      if (t.status !== 'DONE' && t.dueDate && t.dueDate <= todayIso) {
-        feed.push({
-          id: `task-due-${t.id}-${t.dueDate}`,
-          title:
-            t.dueDate < todayIso
-              ? `Overdue task ${t.taskKey}`
-              : `Due today: ${t.taskKey}`,
-          message: t.title,
-          category: 'TASK',
-          to: '/tasks',
-          createdAt: t.dueDate,
-        });
-      }
+  const handleItemClick = (item: NotificationResponse) => {
+    if (!item.read && !markReadMutation.isPending) {
+      markReadMutation.mutate(item.id);
     }
-
-    // 2. Real pending leave approvals
-    if (pendingLeaves > 0) {
-      feed.push({
-        id: `pending-leaves-${pendingLeaves}`,
-        title: `${pendingLeaves} pending leave request${pendingLeaves === 1 ? '' : 's'}`,
-        message: 'Awaiting review in Team Leaves queue.',
-        category: 'LEAVE',
-        to: '/leaves',
-        createdAt: todayIso,
-      });
-    }
-
-    // 3. Real pending attendance regularizations
-    if (pendingRegs > 0) {
-      feed.push({
-        id: `pending-regs-${pendingRegs}`,
-        title: `${pendingRegs} attendance regularization${pendingRegs === 1 ? '' : 's'}`,
-        message: 'Pending team attendance corrections awaiting review.',
-        category: 'ATTENDANCE',
-        to: '/attendance',
-        createdAt: todayIso,
-      });
-    }
-
-    // 4. Real overdue invoices (BILLING_READ)
-    if (overdueCount > 0) {
-      feed.push({
-        id: `overdue-invoices-${overdueCount}`,
-        title: `${overdueCount} overdue invoice${overdueCount === 1 ? '' : 's'}`,
-        message: 'Review unpaid client balances requiring follow-up.',
-        category: 'INVOICE',
-        to: '/invoices',
-        createdAt: todayIso,
-      });
-    }
-
-    // 5. Real upcoming holidays within next 14 days
-    for (const h of holidaysList ?? []) {
-      if (h.holidayDate >= todayIso && h.holidayDate <= horizonIso) {
-        feed.push({
-          id: `holiday-${h.id}-${h.holidayDate}`,
-          title: `Upcoming holiday: ${h.name}`,
-          message: `Scheduled on ${formatDate(h.holidayDate)}.`,
-          category: 'HOLIDAY',
-          to: '/holidays',
-          createdAt: h.holidayDate,
-        });
-      }
-    }
-
-    // 6. Real pinned announcements
-    for (const a of (announcementsList ?? []).filter((row) => row.pinned).slice(0, 3)) {
-      feed.push({
-        id: `announcement-${a.id}`,
-        title: `Pinned: ${a.title}`,
-        message: a.content,
-        category: 'ANNOUNCEMENT',
-        to: '/hr-desk',
-        createdAt: a.createdAt,
-      });
-    }
-
-    // 7. Optional demo seed alerts (explicitly tagged with DemoBadge)
-    for (const s of seedNotifications ?? []) {
-      feed.push(s);
-    }
-
-    return feed;
-  }, [
-    tasksList,
-    pendingLeaves,
-    pendingRegs,
-    overdueCount,
-    holidaysList,
-    announcementsList,
-    seedNotifications,
-    todayIso,
-    horizonIso,
-  ]);
-
-  const readSet = useMemo(() => new Set(readIds), [readIds]);
-  const unreadCount = useMemo(
-    () => items.filter((item) => !readSet.has(item.id)).length,
-    [items, readSet],
-  );
-
-  const persistRead = (nextIds: string[]) => {
-    const trimmed = nextIds.slice(-100);
-    setReadIds(trimmed);
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(trimmed));
-    } catch {
-      // Ignore storage quota errors gracefully
-    }
-  };
-
-  const markRead = (id: string) => {
-    if (readSet.has(id)) return;
-    persistRead([...readIds, id]);
-  };
-
-  const markAllRead = () => {
-    const merged = Array.from(new Set([...readIds, ...items.map((i) => i.id)]));
-    persistRead(merged);
+    setOpen(false);
+    navigate(item.linkPath || '/dashboard');
   };
 
   return (
@@ -299,42 +130,67 @@ export function NotificationsMenu() {
                 </h2>
                 <p className="text-[11px] text-slate-500">
                   {unreadCount > 0
-                    ? `${unreadCount} unread item${unreadCount === 1 ? '' : 's'}`
+                    ? `${unreadCount} unread notification${unreadCount === 1 ? '' : 's'}`
                     : 'All caught up'}
                 </p>
               </div>
-              {unreadCount > 0 ? (
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={markAllRead}
-                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-brand-700 hover:bg-brand-50"
+                  onClick={() => setUnreadOnly((prev) => !prev)}
+                  className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                    unreadOnly
+                      ? 'bg-brand-100 text-brand-800'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
                 >
-                  <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  Mark all read
+                  Unread only
                 </button>
-              ) : null}
+                {unreadCount > 0 ? (
+                  <button
+                    type="button"
+                    disabled={markAllReadMutation.isPending}
+                    onClick={() => markAllReadMutation.mutate()}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-brand-700 hover:bg-brand-50 disabled:opacity-50"
+                  >
+                    <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    Mark all read
+                  </button>
+                ) : null}
+              </div>
             </div>
 
             <div className="max-h-96 divide-y divide-slate-100 overflow-y-auto">
-              {items.length === 0 ? (
+              {listQuery.isLoading ? (
+                <div className="space-y-2 p-4">
+                  <div className="h-10 animate-pulse rounded-lg bg-slate-100" />
+                  <div className="h-10 animate-pulse rounded-lg bg-slate-100" />
+                </div>
+              ) : listQuery.isError ? (
+                <div className="p-4 text-center text-xs text-rose-700">
+                  Unable to load notifications.{' '}
+                  <button
+                    type="button"
+                    onClick={() => void listQuery.refetch()}
+                    className="font-semibold underline"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : items.length === 0 ? (
                 <div className="px-4 py-8 text-center text-xs text-slate-500">
-                  No new alerts for your permissions.
+                  {unreadOnly ? 'No unread notifications.' : 'No notifications yet.'}
                 </div>
               ) : (
                 items.map((item) => {
-                  const Icon = CATEGORY_ICON[item.category];
-                  const isRead = readSet.has(item.id);
+                  const Icon = getNotificationIcon(item.type);
                   return (
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => {
-                        markRead(item.id);
-                        setOpen(false);
-                        navigate(item.to);
-                      }}
+                      onClick={() => handleItemClick(item)}
                       className={`flex w-full items-start gap-3 px-4 py-3 text-left transition hover:bg-slate-50 ${
-                        isRead ? 'opacity-65' : 'bg-brand-50/25'
+                        item.read ? 'opacity-65' : 'bg-brand-50/25'
                       }`}
                     >
                       <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
@@ -343,26 +199,24 @@ export function NotificationsMenu() {
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-xs font-semibold text-slate-900">{item.title}</span>
-                          {!isRead ? (
+                          {!item.read ? (
                             <span
                               className="h-1.5 w-1.5 rounded-full bg-brand-600"
                               aria-label="Unread"
                             />
                           ) : null}
-                          {item.isDemo ? <DemoBadge /> : null}
                         </div>
                         <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-600">
                           {item.message}
+                        </p>
+                        <p className="mt-1 text-[10px] text-slate-400">
+                          {formatDateTime(item.createdAt)}
                         </p>
                       </div>
                     </button>
                   );
                 })
               )}
-            </div>
-
-            <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-2 text-[10px] text-slate-500">
-              Read state is saved locally per user until a dedicated notifications endpoint is added.
             </div>
           </motion.div>
         ) : null}

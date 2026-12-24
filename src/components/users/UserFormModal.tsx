@@ -37,6 +37,7 @@ export function UserFormModal({ open, editing, onClose }: UserFormModalProps) {
     phone: '',
     designation: '',
     departmentCode: '',
+    branch: '',
     joiningDate: getLocalTodayIso(),
     employmentType: 'FULL_TIME',
     reportingManagerId: null,
@@ -51,6 +52,7 @@ export function UserFormModal({ open, editing, onClose }: UserFormModalProps) {
           phone: editing.phone || '',
           designation: editing.designation || '',
           departmentCode: editing.departmentCode || '',
+          branch: editing.branch || '',
           joiningDate: editing.joiningDate || '',
           exitDate: editing.exitDate || '',
           employmentType: editing.employmentType || 'FULL_TIME',
@@ -65,6 +67,7 @@ export function UserFormModal({ open, editing, onClose }: UserFormModalProps) {
           phone: '',
           designation: '',
           departmentCode: '',
+          branch: '',
           joiningDate: '',
           exitDate: '',
           employmentType: 'FULL_TIME',
@@ -243,6 +246,15 @@ export function UserFormModal({ open, editing, onClose }: UserFormModalProps) {
                 ))}
             </select>
           </FormField>
+          <FormField label="Branch / Location" error={fieldErrors.branch}>
+            <input
+              maxLength={80}
+              value={createForm.branch || ''}
+              onChange={(e) => setCreateForm({ ...createForm, branch: e.target.value })}
+              placeholder="e.g. Mumbai, Pune, Remote"
+              className="input-field"
+            />
+          </FormField>
           <FormField label="Employment Type" error={fieldErrors.employmentType}>
             <select
               value={createForm.employmentType || 'FULL_TIME'}
@@ -358,6 +370,7 @@ export function UserFormModal({ open, editing, onClose }: UserFormModalProps) {
                 ...editForm,
                 fullName: editForm.fullName.trim(),
                 departmentCode: editForm.departmentCode || undefined,
+                branch: editForm.branch?.trim() || undefined,
                 joiningDate: editForm.joiningDate || undefined,
                 exitDate: editForm.exitDate || undefined,
                 reportingManagerId: editForm.reportingManagerId || undefined,
@@ -405,6 +418,15 @@ export function UserFormModal({ open, editing, onClose }: UserFormModalProps) {
                 </option>
               ))}
             </select>
+          </FormField>
+          <FormField label="Branch / Location" error={fieldErrors.branch}>
+            <input
+              maxLength={80}
+              value={editForm.branch || ''}
+              onChange={(e) => setEditForm({ ...editForm, branch: e.target.value })}
+              placeholder="e.g. Mumbai, Pune, Remote"
+              className="input-field"
+            />
           </FormField>
           <FormField label="Employment Type" error={fieldErrors.employmentType}>
             <select

@@ -10,6 +10,7 @@ import {
   Clock,
   FileText,
   FolderKanban,
+  Globe,
   Headphones,
   LayoutDashboard,
   Megaphone,
@@ -78,6 +79,7 @@ export function getNavigationSections(
           items: [
             { to: '/admin/dashboard', label: 'Executive Dashboard', icon: LayoutDashboard, visible: true },
             { to: '/clients', label: 'Clients', icon: Briefcase, visible: canClients },
+            { to: '/website-leads', label: 'Website Leads', icon: Globe, visible: canClients || isSuperAdmin },
             { to: '/projects', label: 'Projects', icon: FolderKanban, visible: canProjects },
             { to: '/tasks', label: 'Tasks', icon: CheckSquare, visible: canProjects },
             { to: '/timesheets', label: 'Timesheets', icon: Clock, visible: canTimesheets },
@@ -136,6 +138,7 @@ export function getNavigationSections(
           items: [
             { to: '/pm/dashboard', label: 'Dashboard', icon: LayoutDashboard, visible: true },
             { to: '/clients', label: 'Clients', icon: Briefcase, visible: canClients },
+            { to: '/website-leads', label: 'Website Leads', icon: Globe, visible: canClients || isSuperAdmin },
             { to: '/projects', label: 'Projects', icon: FolderKanban, visible: canProjects },
             { to: '/tasks', label: 'Tasks', icon: CheckSquare, visible: canProjects },
             { to: '/timesheets', label: 'Timesheets', icon: Clock, visible: canTimesheets },
@@ -211,6 +214,7 @@ export function getNavigationSections(
           items: [
             { to: '/support/dashboard', label: 'Support Dashboard', icon: LayoutDashboard, visible: true },
             { to: '/clients', label: 'Client Directory', icon: Briefcase, visible: canClients },
+            { to: '/website-leads', label: 'Website Leads', icon: Globe, visible: canClients || isSuperAdmin },
             { to: '/projects', label: 'Assigned Projects', icon: FolderKanban, visible: canProjects },
             { to: '/tasks', label: 'Support Tickets', icon: Headphones, visible: canProjects },
             { to: '/timesheets', label: 'My Timesheets', icon: Clock, visible: canTimesheets },
@@ -237,6 +241,7 @@ export function getNavigationSections(
           items: [
             { to: '/dashboard', label: 'My Dashboard', icon: LayoutDashboard, visible: true },
             { to: '/clients', label: 'Clients', icon: Briefcase, visible: canClients },
+            { to: '/website-leads', label: 'Website Leads', icon: Globe, visible: canClients || isSuperAdmin },
             { to: '/projects', label: 'Projects', icon: FolderKanban, visible: canProjects },
             { to: '/tasks', label: 'Tasks', icon: CheckSquare, visible: canProjects },
             { to: '/timesheets', label: 'Timesheets', icon: Clock, visible: canTimesheets },

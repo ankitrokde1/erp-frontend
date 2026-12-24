@@ -35,13 +35,20 @@ import { formatCurrency, formatDate, formatDateTime } from '../../utils/format';
 
 const SuperAdminCharts = lazy(() => import('../../components/charts/SuperAdminCharts'));
 
+function formatDeltaText(current: number | null | undefined, prev: number | null | undefined): string {
+  if (current == null || prev == null || prev === 0) return '';
+  const pct = Math.round(((current - prev) / prev) * 100);
+  const sign = pct > 0 ? '+' : '';
+  return ` (${sign}${pct}% vs last month)`;
+}
+
 export default function SuperAdminDashboardPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
   const summaryQuery = useQuery({
-    queryKey: ['dashboard', 'summary'],
-    queryFn: dashboardApi.getSummary,
+    queryKey: ['dashboard', 'summary', 'compare-prev'],
+    queryFn: () => dashboardApi.getSummaryWithComparison({ comparePreviousMonth: true }),
   });
 
   const pendingLeavesQuery = useQuery({
@@ -132,8 +139,13 @@ export default function SuperAdminDashboardPage() {
                 label="Active Employees"
                 value={summary.activeEmployees ?? 0}
                 numericValue={summary.activeEmployees ?? 0}
+                sub={
+                  summary.previousMonth
+                    ? `Prev: ${summary.previousMonth.activeEmployees ?? 0}${formatDeltaText(summary.activeEmployees, summary.previousMonth.activeEmployees)}`
+                    : undefined
+                }
                 icon={Users}
-                color="text-indigo-600 bg-indigo-50 dark:text-indigo-300 dark:bg-indigo-950/60"
+                color="text-indigo-600 bg-indigo-50"
                 onClick={() => navigate('/admin/users')}
               />
             </StaggerItem>
@@ -142,8 +154,13 @@ export default function SuperAdminDashboardPage() {
                 label="Active Clients"
                 value={summary.activeClients ?? 0}
                 numericValue={summary.activeClients ?? 0}
+                sub={
+                  summary.previousMonth
+                    ? `Prev: ${summary.previousMonth.activeClients ?? 0}${formatDeltaText(summary.activeClients, summary.previousMonth.activeClients)}`
+                    : undefined
+                }
                 icon={Briefcase}
-                color="text-emerald-600 bg-emerald-50 dark:text-emerald-300 dark:bg-emerald-950/60"
+                color="text-emerald-600 bg-emerald-50"
                 onClick={() => navigate('/clients')}
               />
             </StaggerItem>
@@ -152,9 +169,9 @@ export default function SuperAdminDashboardPage() {
                 label="In-Progress Projects"
                 value={summary.activeProjects ?? 0}
                 numericValue={summary.activeProjects ?? 0}
-                sub={`Out of ${summary.totalProjects ?? 0} total projects`}
+                sub={`Of ${summary.totalProjects ?? 0} total${formatDeltaText(summary.activeProjects, summary.previousMonth?.activeProjects)}`}
                 icon={FolderKanban}
-                color="text-blue-600 bg-blue-50 dark:text-blue-300 dark:bg-blue-950/60"
+                color="text-blue-600 bg-blue-50"
                 onClick={() => navigate('/projects')}
               />
             </StaggerItem>
@@ -165,7 +182,7 @@ export default function SuperAdminDashboardPage() {
                 numericValue={summary.openTasks ?? 0}
                 sub={`${summary.blockedTasks ?? 0} blocked task(s)`}
                 icon={CheckSquare}
-                color="text-sky-600 bg-sky-50 dark:text-sky-300 dark:bg-sky-950/60"
+                color="text-sky-600 bg-sky-50"
                 onClick={() => navigate('/tasks')}
               />
             </StaggerItem>
@@ -175,9 +192,9 @@ export default function SuperAdminDashboardPage() {
                 value={formatCurrency(summary.totalBilledAmount)}
                 numericValue={summary.totalBilledAmount ?? 0}
                 formatter={(v) => formatCurrency(v)}
-                sub={`${summary.totalInvoices ?? 0} invoice(s) total`}
+                sub={`${summary.totalInvoices ?? 0} invoice(s)${formatDeltaText(summary.totalBilledAmount, summary.previousMonth?.totalBilledAmount)}`}
                 icon={IndianRupee}
-                color="text-brand-600 bg-brand-50 dark:text-brand-300 dark:bg-brand-900/40"
+                color="text-brand-600 bg-brand-50"
                 onClick={() => navigate('/invoices')}
               />
             </StaggerItem>
@@ -187,9 +204,9 @@ export default function SuperAdminDashboardPage() {
                 value={formatCurrency(summary.totalCollectedAmount)}
                 numericValue={summary.totalCollectedAmount ?? 0}
                 formatter={(v) => formatCurrency(v)}
-                sub={`Outstanding: ${formatCurrency(summary.totalOutstandingAmount)}`}
+                sub={`Outstanding: ${formatCurrency(summary.totalOutstandingAmount)}${formatDeltaText(summary.totalCollectedAmount, summary.previousMonth?.totalCollectedAmount)}`}
                 icon={IndianRupee}
-                color="text-emerald-600 bg-emerald-50 dark:text-emerald-300 dark:bg-emerald-950/60"
+                color="text-emerald-600 bg-emerald-50"
                 onClick={() => navigate('/invoices')}
               />
             </StaggerItem>

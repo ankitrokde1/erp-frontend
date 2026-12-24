@@ -25,6 +25,7 @@ import { dashboardApi } from '../../api/dashboard.api';
 import { hrApi } from '../../api/hr.api';
 import { invoicesApi } from '../../api/invoices.api';
 import { leavesApi } from '../../api/leaves.api';
+import { meetingsApi } from '../../api/meetings.api';
 import { projectsApi } from '../../api/projects.api';
 import { tasksApi } from '../../api/tasks.api';
 import { ClientFormModal } from '../../components/clients/ClientFormModal';
@@ -153,9 +154,15 @@ export default function PmDashboardPage() {
 
   // Complete queries (parallel)
   const summaryQuery = useQuery({
-    queryKey: ['dashboard', 'summary'],
-    queryFn: dashboardApi.getSummary,
+    queryKey: ['dashboard', 'summary', 'compare-prev'],
+    queryFn: () => dashboardApi.getSummaryWithComparison({ comparePreviousMonth: true }),
     staleTime: 30_000,
+  });
+
+  const meetingsQuery = useQuery({
+    queryKey: ['meetings', 'upcoming'],
+    queryFn: () => meetingsApi.listUpcoming(),
+    staleTime: 60_000,
   });
 
   const projectsQuery = useAllPages(
@@ -572,7 +579,18 @@ export default function PmDashboardPage() {
             <KpiTile
               label="Active Projects"
               value={activeProjectCount}
-              sub={`${allProjects.length} total projects in workspace`}
+              sub={
+                summary?.previousMonth?.activeProjects != null &&
+                summary.previousMonth.activeProjects > 0
+                  ? `${allProjects.length} total • ${
+                      activeProjectCount >= summary.previousMonth.activeProjects ? '+' : ''
+                    }${Math.round(
+                      ((activeProjectCount - summary.previousMonth.activeProjects) /
+                        summary.previousMonth.activeProjects) *
+                        100,
+                    )}% vs last month`
+                  : `${allProjects.length} total projects in workspace`
+              }
               icon={FolderKanban}
               tone="brand"
             />
@@ -1125,6 +1143,30 @@ export default function PmDashboardPage() {
                   <span className="shrink-0 font-mono text-slate-500 dark:text-slate-400">
                     {formatDate(h.holidayDate)}
                   </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* Upcoming Meetings (GET /api/v1/meetings/upcoming) */}
+        <section className="surface-card p-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="font-display text-sm font-bold text-slate-900">Upcoming Meetings</h2>
+          </div>
+          {meetingsQuery.isLoading ? (
+            <SkeletonBlock className="h-20 w-full" />
+          ) : (meetingsQuery.data ?? []).length === 0 ? (
+            <p className="text-xs text-slate-500">No upcoming meetings scheduled.</p>
+          ) : (
+            <ul className="space-y-2 text-xs">
+              {(meetingsQuery.data ?? []).slice(0, 4).map((m) => (
+                <li key={m.id} className="rounded border border-slate-200 bg-slate-50 px-3 py-2">
+                  <div className="font-semibold text-slate-900">{m.title}</div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">
+                    {m.startTime.replace('T', ' ').slice(0, 16)}
+                    {m.projectName ? ` • ${m.projectName}` : ''}
+                  </div>
                 </li>
               ))}
             </ul>

@@ -19,6 +19,7 @@ import { adminApi } from '../../api/admin.api';
 import { dashboardApi } from '../../api/dashboard.api';
 import { hrApi } from '../../api/hr.api';
 import { leavesApi } from '../../api/leaves.api';
+import { meetingsApi } from '../../api/meetings.api';
 import { ApprovalList, type ApprovalItem } from '../../components/ui/ApprovalList';
 import { AttendanceRing, type AttendanceRingSegment } from '../../components/ui/AttendanceRing';
 import { Badge } from '../../components/ui/Badge';
@@ -32,13 +33,14 @@ import { Modal } from '../../components/ui/Modal';
 import { type CalendarEventBadge, MonthCalendar } from '../../components/ui/MonthCalendar';
 import { SkeletonBlock } from '../../components/ui/Skeleton';
 import { useToast } from '../../context/toastContextValue';
-import { MONTH_NAMES, formatEnumLabel } from '../../constants/enums';
+import { MONTH_NAMES, ONBOARDING_STATUSES, formatEnumLabel } from '../../constants/enums';
 import { useAuth } from '../../context/authContextValue';
 import { useTheme } from '../../context/themeContextValue';
 import type {
   AttendanceRegularizationResponse,
   HrDocumentResponse,
   LeaveResponse,
+  OnboardingStatus,
 } from '../../types/erp';
 import { getLocalTodayIso } from '../../utils/date';
 import { formatDate, formatDateTime, parseApiError } from '../../utils/format';
@@ -90,11 +92,72 @@ export default function HrDashboardPage() {
   const [regRemark, setRegRemark] = useState('');
 
   const [verifyDocTarget, setVerifyDocTarget] = useState<HrDocumentResponse | null>(null);
+  const [onboardingModalOpen, setOnboardingModalOpen] = useState(false);
+  const [onboardingForm, setOnboardingForm] = useState({
+    userId: 0,
+    title: '',
+    category: 'DOCUMENTATION',
+    dueDate: todayIso,
+    notes: '',
+  });
 
   // Queries (all backed by real backend endpoints)
   const summaryQuery = useQuery({
-    queryKey: ['dashboard', 'summary'],
-    queryFn: dashboardApi.getSummary,
+    queryKey: ['dashboard', 'summary', 'compare-prev'],
+    queryFn: () => dashboardApi.getSummaryWithComparison({ comparePreviousMonth: true }),
+  });
+
+  const onboardingQuery = useQuery({
+    queryKey: ['hr', 'onboarding'],
+    queryFn: () => hrApi.listOnboarding(),
+    staleTime: 60_000,
+  });
+
+  const onboardingUsersQuery = useQuery({
+    queryKey: ['users', 'hr-onboarding-options'],
+    queryFn: () => fetchAllPages((p, s) => adminApi.listUsers({ page: p, size: s })),
+    enabled: onboardingModalOpen,
+    staleTime: 120_000,
+  });
+
+  const meetingsQuery = useQuery({
+    queryKey: ['meetings', 'upcoming'],
+    queryFn: () => meetingsApi.listUpcoming(),
+    staleTime: 60_000,
+  });
+
+  const createOnboardingMutation = useMutation({
+    mutationFn: () =>
+      hrApi.createOnboarding({
+        userId: onboardingForm.userId,
+        title: onboardingForm.title.trim(),
+        category: onboardingForm.category.trim() || undefined,
+        dueDate: onboardingForm.dueDate || undefined,
+        notes: onboardingForm.notes.trim() || undefined,
+      }),
+    onSuccess: () => {
+      showToast('Onboarding task added.', 'success');
+      setOnboardingModalOpen(false);
+      setOnboardingForm({
+        userId: 0,
+        title: '',
+        category: 'DOCUMENTATION',
+        dueDate: todayIso,
+        notes: '',
+      });
+      void qc.invalidateQueries({ queryKey: ['hr', 'onboarding'] });
+    },
+    onError: (err) => showToast(parseApiError(err).message, 'error'),
+  });
+
+  const updateOnboardingStatusMutation = useMutation({
+    mutationFn: ({ id, status }: { id: number; status: OnboardingStatus }) =>
+      hrApi.updateOnboardingStatus(id, status),
+    onSuccess: () => {
+      showToast('Onboarding status updated.', 'success');
+      void qc.invalidateQueries({ queryKey: ['hr', 'onboarding'] });
+    },
+    onError: (err) => showToast(parseApiError(err).message, 'error'),
   });
 
   const deptsQuery = useQuery({
@@ -637,8 +700,8 @@ export default function HrDashboardPage() {
         </div>
       </section>
 
-      {/* 3. Main Column: Approvals Inbox (Mobile: 2nd; Desktop: 4th left 8 cols) */}
-      <div className="order-2 lg:order-4 lg:col-span-8">
+      {/* 3. Main Column: Approvals Inbox + Onboarding Checklist (Mobile: 2nd; Desktop: 4th left 8 cols) */}
+      <div className="order-2 space-y-5 lg:order-4 lg:col-span-8">
         <ApprovalList
           title="Approvals Inbox"
           subtitle="Review employee leave requests, attendance regularizations, and onboarding documents inline."
@@ -673,6 +736,83 @@ export default function HrDashboardPage() {
           viewAllTo={activeInboxConfig.viewAllTo}
           viewAllLabel={activeInboxConfig.viewAllLabel}
         />
+
+        {/* Onboarding Checklist (GET / POST / PATCH /api/v1/hr/onboarding) */}
+        <section className="surface-card p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-base font-bold text-slate-900">
+                New-Joiner Onboarding Checklist ({onboardingQuery.data?.length ?? 0})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Track onboarding tasks and update completion status live
+              </p>
+            </div>
+            <Button size="sm" variant="secondary" onClick={() => setOnboardingModalOpen(true)}>
+              <UserPlus className="h-3.5 w-3.5" />
+              Assign Task
+            </Button>
+          </div>
+
+          {onboardingQuery.isLoading ? (
+            <SkeletonBlock className="h-28 w-full" />
+          ) : onboardingQuery.isError ? (
+            <ErrorAlert
+              error={onboardingQuery.error}
+              title="Failed to load onboarding checklist"
+              onRetry={() => void onboardingQuery.refetch()}
+            />
+          ) : (onboardingQuery.data ?? []).length === 0 ? (
+            <EmptyState message="No onboarding tasks assigned yet." />
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {(onboardingQuery.data ?? []).slice(0, 8).map((task) => (
+                <div
+                  key={task.id}
+                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Link
+                        to={`/hr/employees/${task.userId}`}
+                        className="font-semibold text-brand-700 hover:underline"
+                      >
+                        {task.employeeName} ({task.employeeCode})
+                      </Link>
+                      {task.category ? (
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                          {task.category}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="mt-0.5 font-semibold text-slate-900">{task.title}</div>
+                    {task.dueDate ? (
+                      <div className="text-slate-500">Due {formatDate(task.dueDate)}</div>
+                    ) : null}
+                  </div>
+                  <select
+                    aria-label={`Onboarding status for ${task.title}`}
+                    value={task.status}
+                    disabled={updateOnboardingStatusMutation.isPending}
+                    onChange={(e) =>
+                      updateOnboardingStatusMutation.mutate({
+                        id: task.id,
+                        status: e.target.value as OnboardingStatus,
+                      })
+                    }
+                    className="input-field h-8 w-36 py-1 text-xs font-medium"
+                  >
+                    {ONBOARDING_STATUSES.map((s) => (
+                      <option key={s} value={s}>
+                        {formatEnumLabel(s)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
 
       {/* 5. Planned Absences Timeline (Mobile: 5th; Desktop: 3rd full-width above Inbox & Rail) */}
@@ -885,6 +1025,34 @@ export default function HrDashboardPage() {
             </ul>
           )}
         </section>
+
+        {/* Upcoming Events & Meetings (GET /api/v1/meetings/upcoming) */}
+        <section className="surface-card p-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="font-display text-sm font-bold text-slate-900">
+              Upcoming Events &amp; Meetings
+            </h2>
+          </div>
+          {meetingsQuery.isLoading ? (
+            <SkeletonBlock className="h-20 w-full" />
+          ) : (meetingsQuery.data ?? []).length === 0 ? (
+            <EmptyState message="No upcoming meetings or company events." />
+          ) : (
+            <ul className="space-y-2 text-xs">
+              {(meetingsQuery.data ?? []).slice(0, 4).map((m) => (
+                <li key={m.id} className="rounded-xl bg-slate-50 px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-semibold text-slate-900">{m.title}</span>
+                    <Badge value={m.meetingType} />
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">
+                    {formatDateTime(m.startTime)} • {m.organizerName}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </aside>
 
       {/* Confirm Leave Review Modal */}
@@ -1014,6 +1182,99 @@ export default function HrDashboardPage() {
         variant="primary"
         loading={verifyDocMutation.isPending}
       />
+
+      {/* Assign Onboarding Task Modal */}
+      <Modal
+        open={onboardingModalOpen}
+        onClose={() => setOnboardingModalOpen(false)}
+        title="Assign Onboarding Task"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!onboardingForm.userId || !onboardingForm.title.trim()) return;
+            createOnboardingMutation.mutate();
+          }}
+          className="space-y-4"
+        >
+          <FormField label="Employee" required>
+            <select
+              required
+              value={onboardingForm.userId}
+              onChange={(e) =>
+                setOnboardingForm((f) => ({ ...f, userId: Number(e.target.value) }))
+              }
+              className="input-field"
+            >
+              <option value={0}>Select employee...</option>
+              {(onboardingUsersQuery.data ?? [])
+                .filter((u) => u.active)
+                .map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.employeeCode} — {u.fullName}
+                  </option>
+                ))}
+            </select>
+          </FormField>
+          <FormField label="Task Title" required>
+            <input
+              required
+              maxLength={180}
+              value={onboardingForm.title}
+              onChange={(e) => setOnboardingForm((f) => ({ ...f, title: e.target.value }))}
+              placeholder="Complete Bank Account & PF UAN Nomination"
+              className="input-field"
+            />
+          </FormField>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormField label="Category">
+              <input
+                maxLength={40}
+                value={onboardingForm.category}
+                onChange={(e) => setOnboardingForm((f) => ({ ...f, category: e.target.value }))}
+                placeholder="FINANCE / IT / KYC"
+                className="input-field"
+              />
+            </FormField>
+            <FormField label="Due Date">
+              <input
+                type="date"
+                value={onboardingForm.dueDate}
+                onChange={(e) => setOnboardingForm((f) => ({ ...f, dueDate: e.target.value }))}
+                className="input-field"
+              />
+            </FormField>
+          </div>
+          <FormField label="Notes">
+            <textarea
+              rows={2}
+              maxLength={400}
+              value={onboardingForm.notes}
+              onChange={(e) => setOnboardingForm((f) => ({ ...f, notes: e.target.value }))}
+              className="input-field"
+            />
+          </FormField>
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setOnboardingModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={
+                createOnboardingMutation.isPending ||
+                !onboardingForm.userId ||
+                !onboardingForm.title.trim()
+              }
+            >
+              {createOnboardingMutation.isPending ? 'Assigning...' : 'Assign Task'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

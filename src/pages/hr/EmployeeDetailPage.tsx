@@ -105,9 +105,20 @@ export default function EmployeeDetailPage() {
     { enabled: tab === 'attendance', staleTime: 60_000 },
   );
 
+  const empBalanceQuery = useQuery({
+    queryKey: ['leaves', 'employee-balance', employeeId, today.getFullYear()],
+    queryFn: () => leavesApi.getEmployeeBalance(employeeId, today.getFullYear()),
+    enabled:
+      Number.isFinite(employeeId) &&
+      employeeId > 0 &&
+      tab === 'leaves' &&
+      (canApproveLeave || canManageHr || canManageUsers),
+    staleTime: 60_000,
+  });
+
   const allLeavesQuery = useAllPages(
-    ['leaves', 'all-pages'],
-    (p, s) => leavesApi.listAll({ page: p, size: s }),
+    ['leaves', 'employee-all', employeeId],
+    (p, s) => leavesApi.listAll({ userId: employeeId, page: p, size: s }),
     { enabled: tab === 'leaves' && canApproveLeave, staleTime: 60_000 },
   );
 
@@ -118,8 +129,8 @@ export default function EmployeeDetailPage() {
   );
 
   const allDocsQuery = useAllPages(
-    ['hr', 'documents', 'all-pages'],
-    (p, s) => hrApi.listAllDocuments({ page: p, size: s }),
+    ['hr', 'documents', 'employee-all', employeeId],
+    (p, s) => hrApi.listAllDocuments({ employeeId, page: p, size: s }),
     { enabled: tab === 'documents' && canManageHr, staleTime: 60_000 },
   );
 
@@ -554,10 +565,36 @@ export default function EmployeeDetailPage() {
       {/* 4. Employee Leaves */}
       {tab === 'leaves' && canApproveLeave && (
         <div className="space-y-4">
-          <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
-            Note: The backend currently provides leave balance only for the logged-in user (
-            <code>GET /leaves/my/balance</code>), so per-employee balance summary is omitted.
-          </div>
+          {empBalanceQuery.data ? (
+            <div className="grid gap-3 sm:grid-cols-4">
+              <div className="surface-card px-4 py-3">
+                <div className="text-[11px] font-semibold uppercase text-slate-500">
+                  Available ({empBalanceQuery.data.year})
+                </div>
+                <div className="mt-1 font-display text-xl font-bold text-emerald-700">
+                  {empBalanceQuery.data.availableDays}d
+                </div>
+              </div>
+              <div className="surface-card px-4 py-3">
+                <div className="text-[11px] font-semibold uppercase text-slate-500">Accrued / Quota</div>
+                <div className="mt-1 font-display text-xl font-bold text-slate-900">
+                  {empBalanceQuery.data.accruedDays}d / {empBalanceQuery.data.annualQuota}d
+                </div>
+              </div>
+              <div className="surface-card px-4 py-3">
+                <div className="text-[11px] font-semibold uppercase text-slate-500">Used</div>
+                <div className="mt-1 font-display text-xl font-bold text-slate-900">
+                  {empBalanceQuery.data.usedDays}d
+                </div>
+              </div>
+              <div className="surface-card px-4 py-3">
+                <div className="text-[11px] font-semibold uppercase text-slate-500">Pending / Unpaid</div>
+                <div className="mt-1 font-display text-xl font-bold text-amber-700">
+                  {empBalanceQuery.data.pendingDays}d / {empBalanceQuery.data.unpaidDays}d
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           {allLeavesQuery.isError ? (
             <ErrorAlert
@@ -799,7 +836,20 @@ export default function EmployeeDetailPage() {
                                 {d.referenceCode}
                               </div>
                             )}
-                            {d.documentUrl && (
+                            {d.hasFile ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void hrApi
+                                    .downloadDocumentFile(d.id, d.fileName || d.title)
+                                    .catch((err) => showToast(parseApiError(err).message, 'error'))
+                                }
+                                className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                {d.fileName || 'Download File'}
+                              </button>
+                            ) : d.documentUrl ? (
                               <a
                                 href={d.documentUrl}
                                 target="_blank"
@@ -808,7 +858,7 @@ export default function EmployeeDetailPage() {
                               >
                                 View Link <ExternalLink className="h-3 w-3" />
                               </a>
-                            )}
+                            ) : null}
                           </td>
                           <td className="px-4 py-3">
                             {d.verified ? (

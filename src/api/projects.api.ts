@@ -13,11 +13,24 @@ export interface ProjectPayload {
   startDate?: string;
   targetEndDate?: string;
   status?: ProjectStatus;
+  showOnPortfolio?: boolean;
+  publicSummary?: string;
+  techStack?: string;
+  thumbnailUrl?: string;
+  caseStudyUrl?: string;
+  displayOrder?: number;
 }
 
 export const projectsApi = {
-  list: (params?: { status?: ProjectStatus; search?: string; page?: number; size?: number; sort?: string }) =>
-    unwrap(api.get('/projects', { params })) as Promise<PageResponse<ProjectResponse>>,
+  list: (params?: {
+    status?: ProjectStatus;
+    clientId?: number;
+    billingType?: BillingType;
+    search?: string;
+    page?: number;
+    size?: number;
+    sort?: string;
+  }) => unwrap(api.get('/projects', { params })) as Promise<PageResponse<ProjectResponse>>,
   getById: (id: number) => unwrap(api.get(`/projects/${id}`)) as Promise<ProjectResponse>,
   create: (payload: ProjectPayload) =>
     unwrap(api.post('/projects', payload)) as Promise<ProjectResponse>,

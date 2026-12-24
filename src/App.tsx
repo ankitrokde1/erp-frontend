@@ -38,6 +38,9 @@ const EmployeeDetailPage = lazy(() => import('./pages/hr/EmployeeDetailPage'));
 const ClientsPage = lazy(() =>
   import('./pages/ClientsPage').then((m) => ({ default: m.ClientsPage })),
 );
+const WebsiteLeadsPage = lazy(() =>
+  import('./pages/WebsiteLeadsPage').then((m) => ({ default: m.WebsiteLeadsPage })),
+);
 const ProjectsPage = lazy(() =>
   import('./pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage })),
 );
@@ -304,6 +307,16 @@ export function App() {
                         <ProtectedRoute anyPermission={['CLIENT_READ']}>
                           <Suspense fallback={<PageFallback />}>
                             <ClientsPage />
+                          </Suspense>
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/website-leads"
+                      element={
+                        <ProtectedRoute anyPermission={['CLIENT_READ']}>
+                          <Suspense fallback={<PageFallback />}>
+                            <WebsiteLeadsPage />
                           </Suspense>
                         </ProtectedRoute>
                       }

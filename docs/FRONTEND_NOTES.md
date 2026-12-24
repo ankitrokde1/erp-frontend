@@ -13,19 +13,18 @@
 
 ## Folder Structure (`src/`)
 
-- `src/api/` — Typed Axios service modules (`auth`, `admin`, `clients`, `projects`, `tasks`, `timesheets`, `invoices`, `leaves`, `hr`, `dashboard`)
-- `src/components/ui/` — Shared UI primitives (`Badge`, `Button`, `KpiTile`, `DonutChart`, `ProgressBar`, `ApprovalList`, `AttendanceRing`, `DataTable`, `Modal`, `Pagination`, `PlannedAbsencesTimeline`, `MonthCalendar`, `SlipViewModal`, `DemoBadge`, `Skeleton`, `EmptyState`, `ErrorAlert`, `Motion`)
-- `src/components/layout/` — `AppLayout`, `ProtectedRoute`, `NotificationsMenu`
-- `src/components/tasks/` — Shared `TaskCard`, `KanbanBoard`, `TaskFormModal`, `QuickLogHoursModal`
+- `src/api/` — Typed Axios service modules (`auth`, `admin`, `clients`, `projects`, `tasks`, `timesheets`, `invoices`, `leaves`, `hr`, `dashboard`, `notifications`, `qa`, `support`, `sprints`, `meetings`, `websiteLeads`)
+- `src/components/ui/` — Shared UI primitives (`Badge`, `Button`, `KpiTile`, `DonutChart`, `ProgressBar`, `ApprovalList`, `AttendanceRing`, `DataTable`, `Modal`, `Pagination`, `PlannedAbsencesTimeline`, `MonthCalendar`, `SlipViewModal`, `Skeleton`, `EmptyState`, `ErrorAlert`, `Motion`)
+- `src/components/layout/` — `AppLayout`, `ProtectedRoute`, `NotificationsMenu` (live `/notifications` + unread count)
+- `src/components/tasks/` — Shared `TaskCard`, `KanbanBoard`, `TaskFormModal` (with live task comments), `QuickLogHoursModal`
 - `src/components/charts/` — Lazy-loaded Recharts modules (`SuperAdminCharts`, `PayrollCharts`, `PmCharts`, `DeveloperCharts`, `QaCharts`, `SupportCharts`)
 - `src/constants/` — `roles.ts`, `navigation.ts`, `enums.ts`
 - `src/context/` — Split React contexts & `.ts` context-value helpers (`AuthContext`/`authContextValue.ts`, `ThemeContext`/`themeContextValue.ts`, `ToastProvider`/`toastContextValue.ts`) for strict React Fast Refresh lint compliance
-- `src/hooks/` — `useAllPages`, `useTasksByProjects`, `useDebouncedValue`, `useWithSeedFallback`
-- `src/pages/` — Shared feature pages (`ClientsPage`, `ProjectsPage`, `ProjectDetailPage`, `TasksPage`, `TimesheetsPage`, `InvoicesPage`, `LeavesPage`, `AttendancePage`, `HolidaysPage`, `PayrollPage`, `HrDeskPage`, `UsersPage`, `EmployeeDetailPage`, `RolesPage`, `DepartmentsPage`, `AuditLogsPage`, `DashboardPage`) + role dashboards (`admin/SuperAdminDashboardPage`, `hr/HrDashboardPage`, `pm/PmDashboardPage`, `developer/DeveloperDashboardPage`, `qa/QaDashboardPage`, `support/SupportDashboardPage`)
-- `src/seed/` — Isolated demo seed layer & missing-endpoint registry
+- `src/hooks/` — `useAllPages`, `useTasksByProjects`, `useDebouncedValue`
+- `src/pages/` — Shared feature pages (`ClientsPage`, `WebsiteLeadsPage`, `ProjectsPage`, `ProjectDetailPage`, `TasksPage`, `TimesheetsPage`, `InvoicesPage`, `LeavesPage`, `AttendancePage`, `HolidaysPage`, `PayrollPage`, `HrDeskPage`, `UsersPage`, `EmployeeDetailPage`, `RolesPage`, `DepartmentsPage`, `AuditLogsPage`, `DashboardPage`) + role dashboards (`admin/SuperAdminDashboardPage`, `hr/HrDashboardPage`, `pm/PmDashboardPage`, `developer/DeveloperDashboardPage`, `qa/QaDashboardPage`, `support/SupportDashboardPage`)
 - `src/themes/` — `roleThemes.ts` & `applyTheme.ts`
-- `src/types/` — `erp.ts` API contracts
-- `src/utils/` — `date.ts` (local calendar helpers), `format.ts`, `csv.ts`
+- `src/types/` — `erp.ts` API contracts matching `erp-backend` `V13`–`V16` DTOs
+- `src/utils/` — `date.ts` (local calendar helpers), `format.ts`, `csv.ts`, `download.ts`
 
 ---
 
@@ -55,8 +54,7 @@
 ## Environment Flags
 
 - `VITE_API_BASE_URL` — Optional override (defaults to `/api/v1`, proxied by Vite in dev to `http://localhost:8080`).
-- `VITE_ENABLE_ROLE_PREVIEW` — Enables multi-role UI workspace preview dropdown for testing (`false` by default in `.env.example`; set `true` in `.env.local` for dev).
-- `VITE_ENABLE_SEED_DATA` — Controls `src/seed/` fallback widgets (`true` in `.env.development`, `false` in `.env.production`).
+- `VITE_ENABLE_ROLE_PREVIEW` — Enables multi-role UI workspace preview dropdown for Super Admin testing (`false` by default in `.env.example`; set `true` in `.env.local` for dev).
 
 ---
 
@@ -66,8 +64,6 @@
 
 ---
 
-## Known Backend-Driven Limitations
+## Security & V16 Notes
 
-- `TaskService` restricts project tasks returned to `ROLE_DEVELOPER`, `ROLE_QA_ENGINEER`, and `ROLE_SUPPORT_EXECUTIVE` to tasks assigned directly to the current user (`assigneeId == currentUser.id`); team-wide QA queue uses demo seed data until `GET /api/v1/tasks/qa-queue` exists.
-- Attendance & leave approval remain scoped by backend RBAC (`LEAVE_APPROVE` / `HR_MANAGE`).
-- Self-profile contact editing (`PUT /api/v1/auth/me`) is disabled pending backend implementation.
+- `POST /api/v1/auth/login` supports two-step Email 2FA OTP (`otpRequired: true` -> `POST /api/v1/auth/verify-otp`) for `ROLE_SUPER_ADMIN`. `/auth/verify-otp` is excluded from Axios's automatic 401 refresh interceptor in `src/api/client.ts` so invalid OTP errors render inline directly on `LoginPage`.

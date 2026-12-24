@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlarmClock,
   CalendarDays,
   Check,
   Clock,
@@ -186,6 +187,7 @@ export function AttendancePage() {
     (p, s) =>
       hrApi.listTeamAttendance({
         workDate: teamDateFilter || undefined,
+        includeShiftMetrics: true,
         page: p,
         size: s,
       }),
@@ -343,16 +345,18 @@ export function AttendancePage() {
     let absent = 0;
     let onLeave = 0;
     let halfDay = 0;
+    let late = 0;
     for (const row of teamFiltered) {
       if (row.status === 'PRESENT') present += 1;
       else if (row.status === 'ABSENT') absent += 1;
       else if (row.status === 'ON_LEAVE') onLeave += 1;
       else if (row.status === 'HALF_DAY') halfDay += 1;
+      if (row.lateArrival) late += 1;
     }
     const activeWorkforce =
       summaryQuery.data?.activeEmployees ??
       (usersQuery.data ? usersQuery.data.filter((u) => u.active).length : 0);
-    return { activeWorkforce, present, absent, onLeave, halfDay };
+    return { activeWorkforce, present, absent, onLeave, halfDay, late };
   }, [teamFiltered, summaryQuery.data?.activeEmployees, usersQuery.data]);
 
   const myAttPaged = paginateItems(myFiltered, page, 20);
@@ -381,6 +385,8 @@ export function AttendancePage() {
           row.checkInAt || '',
           row.checkOutAt || '',
           formatHoursHm(row.workHours),
+          row.lateArrival ? 'Yes' : 'No',
+          row.overtimeHours ? formatHoursHm(row.overtimeHours) : '0h 0m',
           row.notes || '',
         ];
       }),
@@ -694,7 +700,7 @@ export function AttendancePage() {
 
       {/* Team Attendance KPI Row (Complete result for selected date) */}
       {tab === 'team' && canViewTeam && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           <KpiTile
             label="Total Workforce"
             value={teamKpis.activeWorkforce}
@@ -709,6 +715,14 @@ export function AttendancePage() {
             sub={teamDateFilter ? formatDate(teamDateFilter) : 'All dates'}
             icon={UserCheck}
             tone="emerald"
+            loading={teamQuery.isLoading}
+          />
+          <KpiTile
+            label="Late Arrivals"
+            value={teamKpis.late}
+            sub="After shift threshold"
+            icon={AlarmClock}
+            tone="amber"
             loading={teamQuery.isLoading}
           />
           <KpiTile
@@ -764,6 +778,8 @@ export function AttendancePage() {
                   'Check In',
                   'Check Out',
                   'Worked Hours',
+                  'Late Arrival',
+                  'Overtime',
                   'Notes',
                 ]}
                 rows={teamCsvRows}
@@ -936,7 +952,7 @@ export function AttendancePage() {
           )}
           <div className="surface-card overflow-hidden">
           {activeQuery.isLoading ? (
-            <SkeletonTable rows={6} columns={tab === 'team' ? 8 : 6} />
+            <SkeletonTable rows={6} columns={tab === 'team' ? 9 : 6} />
           ) : (
             <>
               <div className="overflow-x-auto">
@@ -951,13 +967,14 @@ export function AttendancePage() {
                       <th className="px-4 py-3">Check In</th>
                       <th className="px-4 py-3">Check Out</th>
                       <th className="px-4 py-3">Worked Hours</th>
+                      {tab === 'team' && <th className="px-4 py-3">Overtime</th>}
                       {tab !== 'team' && <th className="px-4 py-3">Mode</th>}
                     </tr>
                   </thead>
                   <tbody className="table-divide">
                     {attendanceRows.length === 0 ? (
                       <tr>
-                        <td colSpan={tab === 'team' ? 8 : 6}>
+                        <td colSpan={tab === 'team' ? 9 : 6}>
                           <EmptyState message="No attendance records found." />
                         </td>
                       </tr>
@@ -1022,8 +1039,13 @@ export function AttendancePage() {
                             <td className="px-4 py-3">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <Badge value={row.status} />
+                                {row.lateArrival ? (
+                                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                    Late
+                                  </span>
+                                ) : null}
                                 {tab === 'team' && (
-                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
                                     {row.workMode}
                                   </span>
                                 )}
@@ -1047,6 +1069,13 @@ export function AttendancePage() {
                                 formatHoursHm(row.workHours)
                               )}
                             </td>
+                            {tab === 'team' && (
+                              <td className="px-4 py-3 font-mono text-xs text-slate-700">
+                                {row.overtimeHours && row.overtimeHours > 0
+                                  ? formatHoursHm(row.overtimeHours)
+                                  : '—'}
+                              </td>
+                            )}
                             {tab !== 'team' && (
                               <td className="px-4 py-3 text-xs font-semibold text-slate-700 dark:text-slate-300">
                                 {row.workMode}

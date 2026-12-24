@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useMutation } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { KeyRound, ShieldCheck } from 'lucide-react';
+import { KeyRound, Phone, ShieldCheck } from 'lucide-react';
 import { authApi } from '../../api/auth.api';
 import { useAuth } from '../../context/authContextValue';
 import { useToast } from '../../context/toastContextValue';
@@ -34,10 +35,22 @@ const changePasswordSchema = z
 type ChangePasswordValues = z.infer<typeof changePasswordSchema>;
 
 export function ProfilePage() {
-  const { user, clearSession } = useAuth();
+  const { user, clearSession, refreshProfile } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [editingPhone, setEditingPhone] = useState(false);
+  const [phoneInput, setPhoneInput] = useState(user?.phone ?? '');
+
+  const phoneMutation = useMutation({
+    mutationFn: (phone: string) => authApi.updateMe({ phone: phone.trim() || undefined }),
+    onSuccess: async () => {
+      await refreshProfile();
+      setEditingPhone(false);
+      showToast('Contact phone updated.', 'success');
+    },
+    onError: (err) => showToast(parseApiError(err).message, 'error'),
+  });
 
   const {
     register,
@@ -92,10 +105,64 @@ export function ProfilePage() {
               <dt className="text-slate-500 dark:text-slate-400">Email</dt>
               <dd className="truncate text-slate-800 dark:text-slate-200">{user.email}</dd>
             </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-slate-500 dark:text-slate-400">Phone</dt>
-              <dd className="text-slate-800 dark:text-slate-200">{user.phone || '—'}</dd>
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-slate-500">Phone</dt>
+              <dd className="text-right">
+                {editingPhone ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      phoneMutation.mutate(phoneInput);
+                    }}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      type="tel"
+                      maxLength={20}
+                      value={phoneInput}
+                      onChange={(e) => setPhoneInput(e.target.value)}
+                      placeholder="+91-9876543210"
+                      className="input-field h-8 w-36 py-1 text-xs"
+                    />
+                    <Button size="sm" type="submit" disabled={phoneMutation.isPending}>
+                      {phoneMutation.isPending ? 'Saving...' : 'Save'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      type="button"
+                      variant="ghost"
+                      onClick={() => {
+                        setEditingPhone(false);
+                        setPhoneInput(user.phone ?? '');
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  </form>
+                ) : (
+                  <span className="inline-flex items-center gap-2 text-slate-800">
+                    {user.phone || '—'}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPhoneInput(user.phone ?? '');
+                        setEditingPhone(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold text-brand-700 hover:bg-brand-50"
+                    >
+                      <Phone className="h-3 w-3" aria-hidden="true" />
+                      Edit
+                    </button>
+                  </span>
+                )}
+              </dd>
             </div>
+            {user.branch ? (
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate-500">Branch</dt>
+                <dd className="text-slate-800">{user.branch}</dd>
+              </div>
+            ) : null}
             <div className="flex justify-between gap-4">
               <dt className="text-slate-500 dark:text-slate-400">Designation</dt>
               <dd className="text-slate-800 dark:text-slate-200">{user.designation || '—'}</dd>

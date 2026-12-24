@@ -17,6 +17,7 @@ export interface CreateUserPayload {
   phone?: string;
   designation?: string;
   departmentCode?: string;
+  branch?: string;
   joiningDate?: string;
   employmentType?: EmploymentType;
   reportingManagerId?: number | null;
@@ -29,6 +30,7 @@ export interface UpdateUserPayload {
   phone?: string;
   designation?: string;
   departmentCode?: string;
+  branch?: string;
   joiningDate?: string;
   exitDate?: string;
   employmentType?: EmploymentType;

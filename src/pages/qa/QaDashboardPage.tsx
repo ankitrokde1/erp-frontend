@@ -13,35 +13,37 @@ import {
   FlaskConical,
   LogIn,
   LogOut,
+  Plus,
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
 import { hrApi } from '../../api/hr.api';
 import { leavesApi } from '../../api/leaves.api';
 import { projectsApi } from '../../api/projects.api';
+import { qaApi } from '../../api/qa.api';
 import { tasksApi } from '../../api/tasks.api';
 import { timesheetsApi } from '../../api/timesheets.api';
 import { QuickLogHoursModal } from '../../components/tasks/QuickLogHoursModal';
 import { TaskFormModal } from '../../components/tasks/TaskFormModal';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { DemoBadge } from '../../components/ui/DemoBadge';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorAlert } from '../../components/ui/ErrorAlert';
+import { FormField } from '../../components/ui/FormField';
 import { KpiTile } from '../../components/ui/KpiTile';
+import { Modal } from '../../components/ui/Modal';
 import { SkeletonBlock, SkeletonChart, SkeletonKpiGrid } from '../../components/ui/Skeleton';
 import { TASK_PRIORITIES, TASK_STATUSES, formatEnumLabel } from '../../constants/enums';
 import { useAuth } from '../../context/authContextValue';
 import { useToast } from '../../context/toastContextValue';
 import { useAllPages } from '../../hooks/useAllPages';
-import { useWithSeedFallback } from '../../hooks/useWithSeedFallback';
-import {
-  getQaTeamQueueSeed,
-  getQaTestCasesSeed,
-  toggleDemoQaTestCaseStatus,
-} from '../../seed/devQaSupportSeed';
-import type { QaQueueTaskPreview, QaTestCaseItem } from '../../seed/types';
-import type { TaskPriority, TaskResponse, TaskStatus, WorkMode } from '../../types/erp';
+import type {
+  QaTestCaseStatus,
+  TaskPriority,
+  TaskResponse,
+  TaskStatus,
+  WorkMode,
+} from '../../types/erp';
 import { getLocalTodayIso } from '../../utils/date';
 import { formatDate, formatDateTime, parseApiError } from '../../utils/format';
 
@@ -71,7 +73,8 @@ export default function QaDashboardPage() {
   const [bugModalOpen, setBugModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskResponse | null>(null);
   const [logHoursTask, setLogHoursTask] = useState<TaskResponse | null>(null);
-  const [localTestCases, setLocalTestCases] = useState<QaTestCaseItem[] | null>(null);
+  const [tcModalOpen, setTcModalOpen] = useState(false);
+  const [tcForm, setTcForm] = useState({ taskId: 0, title: '', description: '' });
 
   // Real API queries
   const projectsQuery = useAllPages(
@@ -110,17 +113,48 @@ export default function QaDashboardPage() {
     staleTime: 300_000,
   });
 
-  // Seed fallbacks (strictly for missing backend endpoints)
-  const teamQueueFallback = useWithSeedFallback<QaQueueTaskPreview[]>({
-    endpointKey: 'QA_TEAM_QUEUE',
-    queryKey: ['tasks', 'qa-team-queue-seed'],
-    seedFn: getQaTeamQueueSeed,
+  // Live P0 & P1 endpoints replacing previous seed fallbacks
+  const teamQueueQuery = useQuery({
+    queryKey: ['tasks', 'qa-queue'],
+    queryFn: () =>
+      tasksApi.listQaQueue({
+        status: ['QA_TESTING', 'IN_REVIEW'],
+        page: 0,
+        size: 20,
+      }),
+    staleTime: 30_000,
   });
 
-  const testCasesFallback = useWithSeedFallback<QaTestCaseItem[]>({
-    endpointKey: 'QA_TEST_CASES',
-    queryKey: ['qa', 'test-cases-seed'],
-    seedFn: getQaTestCasesSeed,
+  const testCasesQuery = useQuery({
+    queryKey: ['qa', 'test-cases'],
+    queryFn: () => qaApi.listTestCases(),
+    staleTime: 30_000,
+  });
+
+  const createTestCaseMutation = useMutation({
+    mutationFn: () =>
+      qaApi.createTestCase({
+        taskId: tcForm.taskId,
+        title: tcForm.title.trim(),
+        description: tcForm.description.trim() || undefined,
+      }),
+    onSuccess: () => {
+      showToast('QA test case created.', 'success');
+      setTcModalOpen(false);
+      setTcForm({ taskId: 0, title: '', description: '' });
+      void qc.invalidateQueries({ queryKey: ['qa', 'test-cases'] });
+    },
+    onError: (err) => showToast(parseApiError(err).message, 'error'),
+  });
+
+  const updateTestCaseStatusMutation = useMutation({
+    mutationFn: ({ id, status }: { id: number; status: QaTestCaseStatus }) =>
+      qaApi.updateStatus(id, status),
+    onSuccess: (updated) => {
+      showToast(`Test case updated to ${updated.status}.`, 'success');
+      void qc.invalidateQueries({ queryKey: ['qa', 'test-cases'] });
+    },
+    onError: (err) => showToast(parseApiError(err).message, 'error'),
   });
 
   // Mutations
@@ -229,7 +263,8 @@ export default function QaDashboardPage() {
     [holidaysQuery.data, todayIso],
   );
 
-  const testCases = localTestCases ?? testCasesFallback.data ?? [];
+  const testCases = testCasesQuery.data ?? [];
+  const qaQueueItems = teamQueueQuery.data?.content ?? [];
 
   return (
     <div className="flex flex-col gap-5 lg:grid lg:grid-cols-12 lg:items-start">
@@ -518,25 +553,32 @@ export default function QaDashboardPage() {
           <QaCharts tasks={myTasks} loading={myTasksQuery.isLoading} />
         </Suspense>
 
-        {/* Team QA Preview (Seed data because TaskService hides non-assigned tasks) */}
+        {/* Live Team QA Queue (GET /api/v1/tasks/qa-queue) */}
         <section className="surface-card p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-base font-bold text-slate-900">
-                Developers&apos; Tasks Awaiting QA
+                Developers&apos; Tasks Awaiting QA ({qaQueueItems.length})
               </h2>
               <p className="text-xs text-slate-500">
-                Preview queue (backend currently restricts project tasks to assignee)
+                Accessible project tasks currently in QA Testing or In Review
               </p>
             </div>
-            {teamQueueFallback.isSeed && <DemoBadge label="Demo queue" />}
           </div>
 
-          {teamQueueFallback.unavailable || !teamQueueFallback.data ? (
-            <EmptyState message="Not available yet — awaiting backend QA project-queue endpoint." />
+          {teamQueueQuery.isLoading ? (
+            <SkeletonBlock className="h-32 w-full" />
+          ) : teamQueueQuery.isError ? (
+            <ErrorAlert
+              error={teamQueueQuery.error}
+              title="Unable to load QA team queue"
+              onRetry={() => void teamQueueQuery.refetch()}
+            />
+          ) : qaQueueItems.length === 0 ? (
+            <EmptyState message="No team tasks currently awaiting QA across accessible projects." />
           ) : (
             <div className="divide-y divide-slate-100">
-              {teamQueueFallback.data.map((q) => (
+              {qaQueueItems.map((q) => (
                 <div
                   key={q.id}
                   className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0 text-xs"
@@ -548,12 +590,45 @@ export default function QaDashboardPage() {
                       </span>
                       <Badge value={q.priority} />
                       <Badge value={q.status} />
-                      <span className="font-mono text-[11px] text-slate-500">{q.buildTag}</span>
+                      {q.sprintName ? (
+                        <span className="rounded bg-brand-50 px-1.5 py-0.5 text-[11px] font-medium text-brand-700">
+                          {q.sprintName}
+                        </span>
+                      ) : null}
                     </div>
-                    <div className="mt-1 font-semibold text-slate-900">{q.title}</div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTask(q);
+                        setBugModalOpen(true);
+                      }}
+                      className="mt-1 block text-left text-sm font-semibold text-slate-900 hover:text-brand-700 hover:underline"
+                    >
+                      {q.title}
+                    </button>
                     <div className="text-slate-500">
-                      {q.projectCode} • Dev: {q.developerName} • Ready {formatDate(q.readySince)}
+                      {q.projectCode} • Assignee: {q.assigneeName ?? 'Unassigned'}
+                      {q.dueDate ? ` • Due ${formatDate(q.dueDate)}` : ''}
                     </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      disabled={updatingTaskId === q.id}
+                      onClick={() => statusMutation.mutate({ task: q, nextStatus: 'DONE' })}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Pass
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      disabled={updatingTaskId === q.id}
+                      onClick={() => statusMutation.mutate({ task: q, nextStatus: 'BLOCKED' })}
+                    >
+                      <XCircle className="h-3.5 w-3.5" />
+                      Fail
+                    </Button>
                   </div>
                 </div>
               ))}
@@ -561,58 +636,88 @@ export default function QaDashboardPage() {
           )}
         </section>
 
-        {/* QA Test Cases Checklist (Seed with Demo toggle) */}
+        {/* Live QA Test Cases Checklist (GET /api/v1/qa/test-cases) */}
         <section className="surface-card p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <FlaskConical className="h-4 w-4 text-brand-700" />
               <h2 className="font-display text-base font-bold text-slate-900">
-                Test Run Checklist
+                Test Run Checklist ({testCases.length})
               </h2>
             </div>
-            {testCasesFallback.isSeed && <DemoBadge />}
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={myTasks.length === 0 && qaQueueItems.length === 0}
+              onClick={() => {
+                const defaultTaskId = qaQueueItems[0]?.id ?? myTasks[0]?.id ?? 0;
+                setTcForm({ taskId: defaultTaskId, title: '', description: '' });
+                setTcModalOpen(true);
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Test Case
+            </Button>
           </div>
 
-          {testCasesFallback.unavailable ? (
-            <EmptyState message="Not available yet — no QA test-case endpoint in backend." />
+          {testCasesQuery.isLoading ? (
+            <SkeletonBlock className="h-28 w-full" />
+          ) : testCasesQuery.isError ? (
+            <ErrorAlert
+              error={testCasesQuery.error}
+              title="Unable to load QA test cases"
+              onRetry={() => void testCasesQuery.refetch()}
+            />
+          ) : testCases.length === 0 ? (
+            <EmptyState message="No QA test cases created yet." />
           ) : (
             <div className="divide-y divide-slate-100">
-              {testCases.map((tc) => (
-                <div
-                  key={tc.id}
-                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0 text-xs"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono font-bold text-brand-700">{tc.id}</span>
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">
-                        {tc.suite}
-                      </span>
-                      <Badge value={tc.priority} />
-                    </div>
-                    <div className="mt-1 font-semibold text-slate-900">{tc.title}</div>
-                    <div className="text-slate-400">
-                      Task: {tc.taskKey} • Last run: {formatDateTime(tc.lastRunAt)}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLocalTestCases(toggleDemoQaTestCaseStatus(tc.id));
-                      showToast('Demo mode: test run status updated in browser storage.', 'info');
-                    }}
-                    className={`rounded-full border px-3 py-1 text-[11px] font-bold transition ${
-                      tc.status === 'PASSED'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                        : tc.status === 'FAILED'
-                          ? 'border-rose-200 bg-rose-50 text-rose-800'
-                          : 'border-amber-200 bg-amber-50 text-amber-800'
-                    }`}
+              {testCases.map((tc) => {
+                const statusOrder: QaTestCaseStatus[] = ['PENDING', 'PASSED', 'FAILED'];
+                const nextStatus =
+                  statusOrder[(statusOrder.indexOf(tc.status) + 1) % statusOrder.length];
+                return (
+                  <div
+                    key={tc.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0 text-xs"
                   >
-                    {tc.status}
-                  </button>
-                </div>
-              ))}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono font-bold text-brand-700">TC-{tc.id}</span>
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                          {tc.taskKey}
+                        </span>
+                      </div>
+                      <div className="mt-1 font-semibold text-slate-900">{tc.title}</div>
+                      {tc.description ? (
+                        <p className="mt-0.5 line-clamp-1 text-slate-500">{tc.description}</p>
+                      ) : null}
+                      <div className="text-slate-400">
+                        {tc.executedByName ? `Run by ${tc.executedByName} • ` : ''}
+                        {tc.executedAt
+                          ? formatDateTime(tc.executedAt)
+                          : `Created ${formatDateTime(tc.createdAt)}`}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={updateTestCaseStatusMutation.isPending}
+                      onClick={() =>
+                        updateTestCaseStatusMutation.mutate({ id: tc.id, status: nextStatus })
+                      }
+                      className={`rounded-full border px-3 py-1 text-[11px] font-bold transition disabled:opacity-50 ${
+                        tc.status === 'PASSED'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : tc.status === 'FAILED'
+                            ? 'border-rose-200 bg-rose-50 text-rose-800'
+                            : 'border-amber-200 bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {tc.status}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>
@@ -782,6 +887,71 @@ export default function QaDashboardPage() {
           onClose={() => setLogHoursTask(null)}
         />
       )}
+
+      <Modal
+        open={tcModalOpen}
+        onClose={() => setTcModalOpen(false)}
+        title="Add QA Test Case"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!tcForm.taskId || !tcForm.title.trim()) return;
+            createTestCaseMutation.mutate();
+          }}
+          className="space-y-4"
+        >
+          <FormField label="Linked Task" required>
+            <select
+              value={tcForm.taskId}
+              onChange={(e) => setTcForm((f) => ({ ...f, taskId: Number(e.target.value) }))}
+              className="input-field"
+              required
+            >
+              <option value={0}>Select task...</option>
+              {Array.from(
+                new Map([...qaQueueItems, ...myTasks].map((t) => [t.id, t])).values(),
+              ).map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.taskKey} — {t.title}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="Test Case Title" required>
+            <input
+              type="text"
+              required
+              maxLength={200}
+              value={tcForm.title}
+              onChange={(e) => setTcForm((f) => ({ ...f, title: e.target.value }))}
+              placeholder="Verify duplicate scan debounce ignores quick repeat..."
+              className="input-field"
+            />
+          </FormField>
+          <FormField label="Expected Verification Notes">
+            <textarea
+              rows={3}
+              maxLength={1000}
+              value={tcForm.description}
+              onChange={(e) => setTcForm((f) => ({ ...f, description: e.target.value }))}
+              placeholder="Optional acceptance criteria or test steps..."
+              className="input-field"
+            />
+          </FormField>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setTcModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={createTestCaseMutation.isPending || !tcForm.taskId || !tcForm.title.trim()}
+            >
+              {createTestCaseMutation.isPending ? 'Saving...' : 'Create Test Case'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

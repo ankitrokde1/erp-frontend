@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, ExternalLink, FileCheck, Megaphone, Pin, Plus, Trash2 } from 'lucide-react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CheckCircle2, Download, ExternalLink, FileCheck, Megaphone, Pin, Plus, Trash2 } from 'lucide-react';
 import { hrApi, type AnnouncementPayload, type HrDocumentPayload } from '../../api/hr.api';
 import { adminApi } from '../../api/admin.api';
 import {
@@ -10,6 +10,7 @@ import {
   formatEnumLabel,
 } from '../../constants/enums';
 import { useAuth } from '../../context/authContextValue';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
@@ -45,9 +46,13 @@ export function HrDeskPage() {
   const [tab, setTab] = useState<'announcements' | 'my-docs' | 'all-docs'>('announcements');
   const [allDocsPage, setAllDocsPage] = useState(0);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [docTypeFilter, setDocTypeFilter] = useState('');
   const [verifiedFilter, setVerifiedFilter] = useState('');
+
+  const [docUploadMode, setDocUploadMode] = useState<'file' | 'url'>('file');
+  const [docFile, setDocFile] = useState<File | null>(null);
 
   const [annOpen, setAnnOpen] = useState(
     () => canManageHr && searchParams.get('action') === 'announce',
@@ -91,9 +96,28 @@ export function HrDeskPage() {
   });
 
   const allDocsQuery = useQuery({
-    queryKey: ['hr', 'documents', 'all', allDocsPage],
-    queryFn: () => hrApi.listAllDocuments({ page: allDocsPage, size: 30 }),
+    queryKey: [
+      'hr',
+      'documents',
+      'all',
+      {
+        page: allDocsPage,
+        docType: docTypeFilter,
+        verified: verifiedFilter,
+        search: debouncedSearch,
+      },
+    ],
+    queryFn: () =>
+      hrApi.listAllDocuments({
+        docType: (docTypeFilter as HrDocumentType) || undefined,
+        verified:
+          verifiedFilter === 'VERIFIED' ? true : verifiedFilter === 'PENDING' ? false : undefined,
+        search: debouncedSearch.trim() || undefined,
+        page: allDocsPage,
+        size: 30,
+      }),
     enabled: tab === 'all-docs' && canManageHr,
+    placeholderData: keepPreviousData,
   });
 
   const usersQuery = useQuery({
@@ -128,11 +152,31 @@ export function HrDeskPage() {
   });
 
   const addDocMutation = useMutation({
-    mutationFn: hrApi.addDocument,
+    mutationFn: async () => {
+      if (docUploadMode === 'file') {
+        if (!docFile) throw new Error('Please choose a file to upload.');
+        return hrApi.uploadDocument({
+          file: docFile,
+          userId: docForm.userId,
+          docType: docForm.docType,
+          title: docForm.title.trim(),
+          referenceCode: docForm.referenceCode?.trim() || undefined,
+          notes: docForm.notes?.trim() || undefined,
+        });
+      }
+      return hrApi.addDocument({
+        ...docForm,
+        title: docForm.title.trim(),
+        documentUrl: docForm.documentUrl?.trim() || undefined,
+        referenceCode: docForm.referenceCode?.trim() || undefined,
+        notes: docForm.notes?.trim() || undefined,
+      });
+    },
     onSuccess: () => {
       showToast('Document saved', 'success');
       qc.invalidateQueries({ queryKey: ['hr', 'documents'] });
       setDocFieldErrors({});
+      setDocFile(null);
       setDocOpen(false);
     },
     onError: (err) => {
@@ -172,18 +216,21 @@ export function HrDeskPage() {
   });
 
   const docsList = tab === 'my-docs' ? myDocsQuery.data || [] : allDocsQuery.data?.content || [];
-  const filteredDocs = docsList.filter((d) => {
-    if (docTypeFilter && d.docType !== docTypeFilter) return false;
-    if (verifiedFilter === 'VERIFIED' && !d.verified) return false;
-    if (verifiedFilter === 'PENDING' && d.verified) return false;
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      const hay =
-        `${d.title} ${d.employeeCode} ${d.employeeName} ${d.referenceCode || ''}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  const filteredDocs =
+    tab === 'all-docs'
+      ? docsList
+      : docsList.filter((d) => {
+          if (docTypeFilter && d.docType !== docTypeFilter) return false;
+          if (verifiedFilter === 'VERIFIED' && !d.verified) return false;
+          if (verifiedFilter === 'PENDING' && d.verified) return false;
+          if (debouncedSearch.trim()) {
+            const q = debouncedSearch.trim().toLowerCase();
+            const hay =
+              `${d.title} ${d.employeeCode} ${d.employeeName} ${d.referenceCode || ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
 
   const docsQuery = tab === 'my-docs' ? myDocsQuery : allDocsQuery;
 
@@ -210,6 +257,8 @@ export function HrDeskPage() {
               <Button
                 onClick={() => {
                   setDocFieldErrors({});
+                  setDocFile(null);
+                  setDocUploadMode('file');
                   setDocForm({
                     docType: 'ID_PROOF',
                     title: '',
@@ -243,13 +292,15 @@ export function HrDeskPage() {
 
       <Toolbar
         search={search}
-        onSearchChange={setSearch}
+        onSearchChange={(val) => {
+          setSearch(val);
+          if (tab === 'all-docs') setAllDocsPage(0);
+        }}
         searchPlaceholder={
           tab === 'announcements'
             ? 'Search announcements...'
             : 'Search document title, employee, ref...'
         }
-        searchPageOnlyNote={tab === 'all-docs'}
         rightSlot={
           tab === 'announcements' ? (
             <FilterMenu
@@ -269,13 +320,11 @@ export function HrDeskPage() {
                 {
                   key: 'docType',
                   label: 'Doc Type',
-                  pageOnly: tab === 'all-docs',
                   options: HR_DOCUMENT_TYPES.map((t) => ({ value: t, label: formatEnumLabel(t) })),
                 },
                 {
                   key: 'verified',
                   label: 'Verification',
-                  pageOnly: tab === 'all-docs',
                   options: [
                     { value: 'VERIFIED', label: 'Verified' },
                     { value: 'PENDING', label: 'Pending' },
@@ -289,6 +338,7 @@ export function HrDeskPage() {
               onApply={(next) => {
                 setDocTypeFilter(next.docType || '');
                 setVerifiedFilter(next.verified || '');
+                if (tab === 'all-docs') setAllDocsPage(0);
               }}
             />
           )
@@ -423,7 +473,20 @@ export function HrDeskPage() {
                                   {d.referenceCode}
                                 </div>
                               )}
-                              {d.documentUrl && (
+                              {d.hasFile ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void hrApi
+                                      .downloadDocumentFile(d.id, d.fileName || d.title)
+                                      .catch((err) => showToast(parseApiError(err).message, 'error'))
+                                  }
+                                  className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                  {d.fileName || 'Download File'}
+                                </button>
+                              ) : d.documentUrl ? (
                                 <a
                                   href={d.documentUrl}
                                   target="_blank"
@@ -432,7 +495,7 @@ export function HrDeskPage() {
                                 >
                                   View Link <ExternalLink className="h-3 w-3" />
                                 </a>
-                              )}
+                              ) : null}
                             </td>
                             <td className="px-4 py-3">
                               {d.verified ? (
@@ -563,21 +626,35 @@ export function HrDeskPage() {
         </form>
       </Modal>
 
-      <Modal open={docOpen} onClose={() => setDocOpen(false)} title="Add HR Document">
+      <Modal open={docOpen} onClose={() => setDocOpen(false)} title="Add / Upload HR Document">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             setDocFieldErrors({});
-            addDocMutation.mutate({
-              ...docForm,
-              title: docForm.title.trim(),
-              documentUrl: docForm.documentUrl?.trim() || undefined,
-              referenceCode: docForm.referenceCode?.trim() || undefined,
-              notes: docForm.notes?.trim() || undefined,
-            });
+            addDocMutation.mutate();
           }}
           className="space-y-4"
         >
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setDocUploadMode('file')}
+              className={`rounded-md px-3 py-1 transition ${
+                docUploadMode === 'file' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              Upload File (Max 10MB)
+            </button>
+            <button
+              type="button"
+              onClick={() => setDocUploadMode('url')}
+              className={`rounded-md px-3 py-1 transition ${
+                docUploadMode === 'url' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              External Link
+            </button>
+          </div>
           {canManageHr && canReadUsers && (
             <FormField label="Employee (leave blank for self)" error={docFieldErrors.userId}>
               <select
@@ -636,16 +713,33 @@ export function HrDeskPage() {
               className="input-field"
             />
           </FormField>
-          <FormField label="Document URL (Drive / Cloud Link)" error={docFieldErrors.documentUrl}>
-            <input
-              type="url"
-              maxLength={500}
-              value={docForm.documentUrl || ''}
-              onChange={(e) => setDocForm({ ...docForm, documentUrl: e.target.value })}
-              placeholder="https://..."
-              className="input-field"
-            />
-          </FormField>
+          {docUploadMode === 'file' ? (
+            <FormField label="Document File" required error={docFieldErrors.file}>
+              <input
+                type="file"
+                required
+                onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  setDocFile(f);
+                  if (f && !docForm.title.trim()) {
+                    setDocForm((prev) => ({ ...prev, title: f.name }));
+                  }
+                }}
+                className="input-field py-1.5 text-xs"
+              />
+            </FormField>
+          ) : (
+            <FormField label="Document URL (Drive / Cloud Link)" error={docFieldErrors.documentUrl}>
+              <input
+                type="url"
+                maxLength={500}
+                value={docForm.documentUrl || ''}
+                onChange={(e) => setDocForm({ ...docForm, documentUrl: e.target.value })}
+                placeholder="https://..."
+                className="input-field"
+              />
+            </FormField>
+          )}
           <FormField label="Notes" error={docFieldErrors.notes}>
             <input
               maxLength={300}

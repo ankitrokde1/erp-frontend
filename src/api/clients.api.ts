@@ -11,6 +11,10 @@ export interface ClientPayload {
   contactPhone?: string;
   billingAddress?: string;
   status?: ClientStatus;
+  showOnPortfolio?: boolean;
+  logoUrl?: string;
+  websiteUrl?: string;
+  displayOrder?: number;
 }
 
 export const clientsApi = {

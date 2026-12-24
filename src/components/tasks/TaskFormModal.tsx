@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageSquarePlus } from 'lucide-react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -15,13 +15,9 @@ import {
 import { useAuth } from '../../context/authContextValue';
 import { useToast } from '../../context/toastContextValue';
 import { useAllPages } from '../../hooks/useAllPages';
-import { useWithSeedFallback } from '../../hooks/useWithSeedFallback';
-import { addDemoTaskComment, getTaskCommentsSeed } from '../../seed/devQaSupportSeed';
-import type { TaskCommentItem } from '../../seed/types';
 import type { ProjectResponse, TaskPriority, TaskResponse, TaskStatus, TaskType } from '../../types/erp';
 import { formatDateTime, parseApiError } from '../../utils/format';
 import { Button } from '../ui/Button';
-import { DemoBadge } from '../ui/DemoBadge';
 import { FormField } from '../ui/FormField';
 import { Modal } from '../ui/Modal';
 
@@ -68,18 +64,28 @@ export function TaskFormModal({
   onClose,
   onSuccess,
 }: TaskFormModalProps) {
-  const { hasPermission, user, activeRole } = useAuth();
+  const { hasPermission, user } = useAuth();
   const { showToast } = useToast();
   const qc = useQueryClient();
 
   const [commentText, setCommentText] = useState('');
-  const [localComments, setLocalComments] = useState<TaskCommentItem[] | null>(null);
+  const canUpdateTask = hasPermission('TASK_UPDATE');
 
-  const commentsFallback = useWithSeedFallback<TaskCommentItem[]>({
-    endpointKey: 'TASK_COMMENTS_LIST',
+  const commentsQuery = useQuery({
     queryKey: ['tasks', 'comments', editing?.id ?? 0],
-    seedFn: () => getTaskCommentsSeed(editing?.id ?? 0),
+    queryFn: () => tasksApi.listComments(editing!.id),
     enabled: open && !!editing,
+    staleTime: 15_000,
+  });
+
+  const addCommentMutation = useMutation({
+    mutationFn: (body: string) => tasksApi.addComment(editing!.id, body),
+    onSuccess: () => {
+      setCommentText('');
+      showToast('Comment posted.', 'success');
+      void qc.invalidateQueries({ queryKey: ['tasks', 'comments', editing?.id ?? 0] });
+    },
+    onError: (err) => showToast(parseApiError(err).message, 'error'),
   });
 
   const canManageProjects = hasPermission('PROJECT_MANAGE');
@@ -319,68 +325,84 @@ export function TaskFormModal({
         <div className="mt-6 border-t border-slate-200 pt-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-              Task Discussion
+              Task Discussion ({commentsQuery.data?.length ?? 0})
             </h3>
-            {commentsFallback.isSeed && <DemoBadge label="Demo comments" />}
+            {(editing.sprintName || editing.storyPoints != null) && (
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                {editing.sprintName && (
+                  <span className="rounded bg-brand-50 px-2 py-0.5 text-brand-700">
+                    {editing.sprintName}
+                  </span>
+                )}
+                {editing.storyPoints != null && (
+                  <span className="rounded bg-slate-100 px-2 py-0.5">
+                    {editing.storyPoints} pts
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
-          {commentsFallback.unavailable ? (
-            <p className="rounded-lg border border-dashed border-slate-200 px-3 py-3 text-xs text-slate-500">
-              Not available yet — backend task comments endpoint is not implemented.
+          {commentsQuery.isLoading ? (
+            <div className="h-20 animate-pulse rounded-lg bg-slate-100" />
+          ) : commentsQuery.isError ? (
+            <p className="text-xs text-rose-700">
+              Unable to load comments ({parseApiError(commentsQuery.error).message}).
             </p>
           ) : (
             <div className="space-y-3">
               <div className="max-h-44 space-y-2 overflow-y-auto pr-1">
-                {(localComments ?? commentsFallback.data ?? []).map((c) => (
-                  <div
-                    key={c.id}
-                    className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-900">
-                        {c.authorName}{' '}
-                        <span className="font-normal text-slate-500">({c.authorRole})</span>
-                      </span>
-                      <span className="text-[11px] text-slate-400">
-                        {formatDateTime(c.createdAt)}
-                      </span>
+                {(commentsQuery.data ?? []).length === 0 ? (
+                  <p className="text-xs text-slate-500">No comments yet on this task.</p>
+                ) : (
+                  (commentsQuery.data ?? []).map((c) => (
+                    <div
+                      key={c.id}
+                      className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900">
+                          {c.authorName}{' '}
+                          <span className="font-mono text-[11px] font-normal text-slate-500">
+                            ({c.authorEmployeeCode})
+                          </span>
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          {formatDateTime(c.createdAt)}
+                        </span>
+                      </div>
+                      <p className="mt-1 whitespace-pre-wrap text-slate-700">{c.body}</p>
                     </div>
-                    <p className="mt-1 text-slate-700">{c.body}</p>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
 
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  maxLength={500}
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  placeholder="Add comment (saved to browser demo store)..."
-                  className="input-field h-9 flex-1 text-xs"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  disabled={!commentText.trim()}
-                  onClick={() => {
-                    if (!commentText.trim()) return;
-                    addDemoTaskComment(editing.id, {
-                      body: commentText,
-                      authorName: user?.fullName || 'Current User',
-                      authorCode: user?.employeeCode || 'EMP',
-                      authorRole: activeRole.replace('ROLE_', '').replace(/_/g, ' '),
-                    });
-                    setLocalComments(getTaskCommentsSeed(editing.id));
-                    setCommentText('');
-                    showToast('Demo mode: comment saved to browser localStorage only.', 'info');
-                  }}
-                >
-                  <MessageSquarePlus className="h-3.5 w-3.5" />
-                  Comment
-                </Button>
-              </div>
+              {canUpdateTask && (
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    maxLength={1000}
+                    value={commentText}
+                    onChange={(e) => setCommentText(e.target.value)}
+                    placeholder="Write a comment or verification note..."
+                    className="input-field h-9 flex-1 text-xs"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={!commentText.trim() || addCommentMutation.isPending}
+                    onClick={() => {
+                      const trimmed = commentText.trim();
+                      if (!trimmed) return;
+                      addCommentMutation.mutate(trimmed);
+                    }}
+                  >
+                    <MessageSquarePlus className="h-3.5 w-3.5" />
+                    {addCommentMutation.isPending ? 'Posting...' : 'Comment'}
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </div>

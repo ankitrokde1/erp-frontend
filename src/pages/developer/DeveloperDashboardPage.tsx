@@ -21,6 +21,7 @@ import {
 import { dashboardApi } from '../../api/dashboard.api';
 import { hrApi } from '../../api/hr.api';
 import { leavesApi } from '../../api/leaves.api';
+import { meetingsApi } from '../../api/meetings.api';
 import { projectsApi } from '../../api/projects.api';
 import { tasksApi } from '../../api/tasks.api';
 import { timesheetsApi } from '../../api/timesheets.api';
@@ -28,7 +29,6 @@ import { QuickLogHoursModal } from '../../components/tasks/QuickLogHoursModal';
 import { TaskFormModal } from '../../components/tasks/TaskFormModal';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { DemoBadge } from '../../components/ui/DemoBadge';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorAlert } from '../../components/ui/ErrorAlert';
 import { KpiTile } from '../../components/ui/KpiTile';
@@ -39,12 +39,9 @@ import { formatEnumLabel } from '../../constants/enums';
 import { useAuth } from '../../context/authContextValue';
 import { useToast } from '../../context/toastContextValue';
 import { useAllPages } from '../../hooks/useAllPages';
-import { useWithSeedFallback } from '../../hooks/useWithSeedFallback';
-import { getUpcomingMeetingsSeed } from '../../seed/devQaSupportSeed';
-import type { UpcomingMeetingItem } from '../../seed/types';
 import type { TaskResponse, TaskStatus, WorkMode } from '../../types/erp';
 import { addDaysIso, getLocalTodayIso } from '../../utils/date';
-import { formatDate, parseApiError } from '../../utils/format';
+import { formatDate, formatDateTime, parseApiError } from '../../utils/format';
 
 const DeveloperCharts = lazy(() => import('../../components/charts/DeveloperCharts'));
 const KanbanBoard = lazy(() =>
@@ -138,10 +135,10 @@ export default function DeveloperDashboardPage() {
     staleTime: 120_000,
   });
 
-  const meetingsFallback = useWithSeedFallback<UpcomingMeetingItem[]>({
-    endpointKey: 'MEETINGS_UPCOMING',
-    queryKey: ['meetings', 'upcoming-seed', 'dev'],
-    seedFn: getUpcomingMeetingsSeed,
+  const meetingsQuery = useQuery({
+    queryKey: ['meetings', 'upcoming'],
+    queryFn: () => meetingsApi.listUpcoming(),
+    staleTime: 60_000,
   });
 
   // Mutations
@@ -751,24 +748,40 @@ export default function DeveloperDashboardPage() {
           )}
         </section>
 
-        {/* Upcoming Standups / Syncs (Seed with DemoBadge) */}
+        {/* Live Upcoming Syncs (GET /api/v1/meetings/upcoming) */}
         <section className="surface-card p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-sm font-bold text-slate-900">Upcoming Syncs</h2>
-            {meetingsFallback.isSeed && <DemoBadge />}
           </div>
-          {meetingsFallback.unavailable || !meetingsFallback.data ? (
-            <p className="text-xs text-slate-500">
-              Not available yet — no meetings endpoint in backend.
-            </p>
+          {meetingsQuery.isLoading ? (
+            <SkeletonBlock className="h-20 w-full" />
+          ) : meetingsQuery.isError ? (
+            <ErrorAlert
+              error={meetingsQuery.error}
+              title="Unable to load meetings"
+              onRetry={() => void meetingsQuery.refetch()}
+            />
+          ) : (meetingsQuery.data ?? []).length === 0 ? (
+            <p className="text-xs text-slate-500">No upcoming meetings scheduled.</p>
           ) : (
             <ul className="space-y-2 text-xs">
-              {meetingsFallback.data.map((m) => (
+              {(meetingsQuery.data ?? []).slice(0, 4).map((m) => (
                 <li key={m.id} className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
                   <div className="font-semibold text-slate-900">{m.title}</div>
                   <div className="mt-0.5 text-slate-500">
-                    {formatDate(m.date)} • {m.timeRange}
+                    {formatDateTime(m.startTime)}
+                    {m.projectName ? ` • ${m.projectName}` : ''}
                   </div>
+                  {m.meetingLink ? (
+                    <a
+                      href={m.meetingLink}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-0.5 inline-block text-[11px] font-semibold text-brand-700 hover:underline"
+                    >
+                      Join meeting
+                    </a>
+                  ) : null}
                 </li>
               ))}
             </ul>

@@ -30,6 +30,10 @@ export function ClientFormModal({ open, editing, onClose }: ClientFormModalProps
     contactPhone: editing?.contactPhone ?? '',
     billingAddress: editing?.billingAddress ?? '',
     status: editing?.status ?? 'ACTIVE',
+    showOnPortfolio: editing?.showOnPortfolio ?? false,
+    logoUrl: editing?.logoUrl ?? '',
+    websiteUrl: editing?.websiteUrl ?? '',
+    displayOrder: editing?.displayOrder ?? 0,
   }));
 
   const saveMutation = useMutation({
@@ -62,7 +66,11 @@ export function ClientFormModal({ open, editing, onClose }: ClientFormModalProps
       return;
     }
     setFieldErrors({});
-    saveMutation.mutate(form);
+    saveMutation.mutate({
+      ...form,
+      logoUrl: form.logoUrl?.trim() || undefined,
+      websiteUrl: form.websiteUrl?.trim() || undefined,
+    });
   };
 
   return (
@@ -162,6 +170,52 @@ export function ClientFormModal({ open, editing, onClose }: ClientFormModalProps
             className="input-field"
           />
         </FormField>
+
+        <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-2">
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+            <input
+              type="checkbox"
+              checked={Boolean(form.showOnPortfolio)}
+              onChange={(e) => setForm({ ...form, showOnPortfolio: e.target.checked })}
+              className="h-4 w-4 rounded border-slate-300 text-brand-600"
+            />
+            Feature on Public Portfolio Website (`showOnPortfolio`)
+          </label>
+
+          {form.showOnPortfolio && (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <FormField label="Website URL" error={fieldErrors.websiteUrl}>
+                <input
+                  type="url"
+                  maxLength={300}
+                  value={form.websiteUrl || ''}
+                  onChange={(e) => setForm({ ...form, websiteUrl: e.target.value })}
+                  placeholder="https://client.com"
+                  className="input-field"
+                />
+              </FormField>
+              <FormField label="Logo URL" error={fieldErrors.logoUrl}>
+                <input
+                  type="url"
+                  maxLength={500}
+                  value={form.logoUrl || ''}
+                  onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
+                  placeholder="https://.../logo.png"
+                  className="input-field"
+                />
+              </FormField>
+              <FormField label="Display Order" error={fieldErrors.displayOrder}>
+                <input
+                  type="number"
+                  min={0}
+                  value={form.displayOrder ?? 0}
+                  onChange={(e) => setForm({ ...form, displayOrder: Number(e.target.value) || 0 })}
+                  className="input-field"
+                />
+              </FormField>
+            </div>
+          )}
+        </div>
         <div className="flex justify-end gap-2 sm:col-span-2">
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancel

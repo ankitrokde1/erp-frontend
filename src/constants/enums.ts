@@ -10,12 +10,16 @@ import type {
   LeaveAccrualMode,
   LeaveStatus,
   LeaveType,
+  MeetingType,
+  OnboardingStatus,
   PayrollStatus,
   ProjectStatus,
+  QaTestCaseStatus,
   RegularizationStatus,
   TaskPriority,
   TaskStatus,
   TaskType,
+  WebsiteLeadStatus,
   WorkMode,
 } from '../types/erp';
 
@@ -75,6 +79,30 @@ export const HR_DOCUMENT_TYPES: HrDocumentType[] = [
   'EXPERIENCE_LETTER',
   'ONBOARDING_DOC',
   'OTHER',
+];
+
+export const QA_TEST_CASE_STATUSES: QaTestCaseStatus[] = ['PENDING', 'PASSED', 'FAILED'];
+export const ONBOARDING_STATUSES: OnboardingStatus[] = [
+  'PENDING',
+  'IN_PROGRESS',
+  'COMPLETED',
+  'SKIPPED',
+];
+export const MEETING_TYPES: MeetingType[] = [
+  'STANDUP',
+  'SPRINT_REVIEW',
+  'CLIENT_SYNC',
+  'COMPANY_EVENT',
+  'ONE_ON_ONE',
+  'OTHER',
+];
+export const WEBSITE_LEAD_STATUSES: WebsiteLeadStatus[] = [
+  'NEW',
+  'CONTACTED',
+  'QUALIFIED',
+  'CONVERTED',
+  'SPAM',
+  'ARCHIVED',
 ];
 
 export const AUDIT_ENTITY_TYPES = [

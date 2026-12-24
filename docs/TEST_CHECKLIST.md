@@ -4,12 +4,13 @@ Verify at **Desktop (>= 1280px)** and **Mobile (375px)** viewports in **Light Mo
 
 ---
 
-## 0. Authentication & Role Switcher
+## 0. Authentication, Admin 2FA OTP & Role Switcher
 - [ ] Visit `/login` — confirm full-screen split login UI renders cleanly without horizontal overflow.
-- [ ] Submit invalid credentials — confirm inline error banner (`401`) without crash.
+- [ ] Log in as `ROLE_SUPER_ADMIN` (`ADMIN_LOGIN_OTP_ENABLED=true`) — confirm 6-digit OTP verification step appears with countdown timer, Back to Login, and Resend OTP; verify entering OTP completes sign-in cleanly.
+- [ ] Submit invalid OTP or invalid credentials — confirm inline error banner (`401`) without triggering a session-expired loop.
 - [ ] When `VITE_ENABLE_ROLE_PREVIEW` is unset / `false`, confirm no Role Preview chip/banner appears for single-role users.
 - [ ] When `VITE_ENABLE_ROLE_PREVIEW=true` (local dev), confirm Role switcher updates theme, sidebar items, and routes cleanly.
-- [ ] Confirm expired session or unauthorized API responses show `<ErrorAlert />` rather than falling back to seed data.
+- [ ] Confirm expired session or unauthorized API responses show `<ErrorAlert />`.
 
 ---
 
@@ -46,7 +47,7 @@ Verify at **Desktop (>= 1280px)** and **Mobile (375px)** viewports in **Light Mo
 - [ ] Redirects from `/dashboard` → `/developer/dashboard` with **Dev Studio** (`#FCC031` gold sidebar, `#261D0D` active tab, `#FFF8F2` page bg).
 - [ ] Today focus strip: live Check-In/Out with `OFFICE` / `WFH` / `HYBRID` mode & elapsed shift timer, real today logged hours vs daily cap.
 - [ ] "My Sprint Board" uses shared `KanbanBoard` & `TaskCard`; inline status update & Quick **"Log Hours"** modal (`QuickLogHoursModal`) work end-to-end.
-- [ ] Real **Weekly Logged Hours** chart (`billable` vs `non-billable`); seed charts/widgets (**Weekly Activity**, **Sprint Velocity**, **Upcoming Syncs**, Task Comments) display visible `<DemoBadge />` when `VITE_ENABLE_SEED_DATA=true` and clean `"Not available yet"` empty state when `false`.
+- [ ] Real **Weekly Logged Hours** chart (`billable` vs `non-billable`), **Weekly Delivery Task Activity** (`GET /tasks/activity`), **Sprint Velocity** (`GET /sprints/velocity`), **Upcoming Syncs** (`GET /meetings/upcoming`), and live Task Comments (`GET`/`POST /tasks/{id}/comments`) all load from backend without `<DemoBadge />`.
 - [ ] Priority queue highlights `BLOCKED`, `CRITICAL`/`HIGH`, and overdue/due-soon assigned tasks.
 - [ ] Blocked from `/clients`, `/invoices`, `/admin/users`, `/admin/roles`, `/admin/audit-logs`.
 
@@ -57,7 +58,7 @@ Verify at **Desktop (>= 1280px)** and **Mobile (375px)** viewports in **Light Mo
 - [ ] Verification Queue shows real `QA_TESTING` & `IN_REVIEW` assigned tasks with one-click **Approve → Done** / **Send Back → In Progress** / **Log Hours**.
 - [ ] Quick **"Log Bug"** opens `TaskFormModal` preset to `taskType: 'BUG'`, `priority: 'HIGH'`.
 - [ ] Real Bug Tracker filters (`priority` / `status`) + lazy `QaCharts` (`Bugs by Status` donut & `Bugs & QA Tasks by Priority` bar).
-- [ ] Demo `<DemoBadge />` widgets: **Developers' Tasks Awaiting QA** (`QA_TEAM_QUEUE`) and interactive **Test Suite Checklist** (`QA_TEST_CASES` persisted to `localStorage` with Demo toast).
+- [ ] Live **Developers' Tasks Awaiting QA** (`GET /tasks/qa-queue`) with Pass/Fail actions and live **Test Run Checklist** (`GET`/`POST`/`PATCH /qa/test-cases`) with Add Test Case modal.
 - [ ] Blocked from `/clients`, `/invoices`, `/admin/*`.
 
 ---
@@ -67,8 +68,14 @@ Verify at **Desktop (>= 1280px)** and **Mobile (375px)** viewports in **Light Mo
 - [ ] My Support Tickets filters real `SUPPORT_TICKET` tasks with search/priority/status filters and due-date SLA urgency highlighting (`Past due`, `Due today`, `Resolved`).
 - [ ] Quick **"New Ticket"** opens `TaskFormModal` preset to `taskType: 'SUPPORT_TICKET'`, `priority: 'HIGH'`.
 - [ ] Client Quick Lookup (`CLIENT_READ`) searches real clients cleanly in read-only mode (email `mailto:`, phone, status badge; zero add/edit/delete controls).
-- [ ] Demo `<DemoBadge />` widgets: **SLA Policy Targets** (`SUPPORT_SLA_POLICIES`) & **Upcoming Syncs** (`MEETINGS_UPCOMING`).
+- [ ] Live **SLA Policy Targets** (`GET /support/sla-policies`) & **Upcoming Syncs** (`GET /meetings/upcoming`) loaded directly from backend.
 - [ ] Blocked from `/invoices`, `/admin/*`.
+
+---
+
+## 6B. Website Leads CRM & Portfolio Showcase (`CLIENT_READ` / `CLIENT_MANAGE`)
+- [ ] Visit `/website-leads` — filter by status & debounced search, update internal notes, convert lead to ERP client (`POST /website-leads/{id}/convert`), and soft-delete spam leads.
+- [ ] Edit Client / Project modals — toggle `showOnPortfolio` and confirm portfolio URLs, summary, tech stack, and display order persist cleanly.
 
 ---
 
@@ -80,6 +87,5 @@ Verify at **Desktop (>= 1280px)** and **Mobile (375px)** viewports in **Light Mo
 ---
 
 ## 8. Global Notifications Bell (`NotificationsMenu`)
-- [ ] Bell badge reflects real unread notifications (overdue tasks, pending leaves if `LEAVE_APPROVE`, pending regularizations, overdue invoices if `BILLING_READ`, upcoming 14-day holidays, pinned announcements + optional demo alert with `<DemoBadge />`).
-- [ ] Clicking an alert marks it read in per-user `localStorage` and navigates to the target page; **"Mark all read"** clears the badge.
-- [ ] Switching users resets to that user's independent `localStorage` read set cleanly.
+- [ ] Bell badge reflects real server `unreadCount` (`GET /api/v1/notifications/unread-count`).
+- [ ] Opening the bell fetches live notifications (`GET /api/v1/notifications`), **"Unread only"** filter works, clicking an item marks it read on backend (`PATCH /notifications/{id}/read`) and navigates to its `linkPath` (including `/website-leads` for `PUBLIC_LEAD`), and **"Mark all read"** clears the badge (`PATCH /notifications/read-all`).

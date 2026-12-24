@@ -52,6 +52,12 @@ export function ProjectFormModal({ open, editing, onClose }: ProjectFormModalPro
     startDate: editing?.startDate ?? '',
     targetEndDate: editing?.targetEndDate ?? '',
     status: editing?.status ?? 'PROPOSED',
+    showOnPortfolio: editing?.showOnPortfolio ?? false,
+    publicSummary: editing?.publicSummary ?? '',
+    techStack: editing?.techStack ?? '',
+    thumbnailUrl: editing?.thumbnailUrl ?? '',
+    caseStudyUrl: editing?.caseStudyUrl ?? '',
+    displayOrder: editing?.displayOrder ?? 0,
   }));
 
   const saveMutation = useMutation({
@@ -95,6 +101,10 @@ export function ProjectFormModal({ open, editing, onClose }: ProjectFormModalPro
       clientId: resolvedClientId,
       startDate: form.startDate || undefined,
       targetEndDate: form.targetEndDate || undefined,
+      publicSummary: form.publicSummary?.trim() || undefined,
+      techStack: form.techStack?.trim() || undefined,
+      thumbnailUrl: form.thumbnailUrl?.trim() || undefined,
+      caseStudyUrl: form.caseStudyUrl?.trim() || undefined,
     });
   };
 
@@ -257,6 +267,75 @@ export function ProjectFormModal({ open, editing, onClose }: ProjectFormModalPro
             className="input-field"
           />
         </FormField>
+
+        <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-2">
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+            <input
+              type="checkbox"
+              checked={Boolean(form.showOnPortfolio)}
+              onChange={(e) => setForm({ ...form, showOnPortfolio: e.target.checked })}
+              className="h-4 w-4 rounded border-slate-300 text-brand-600"
+            />
+            Showcase on Public Portfolio Website (`showOnPortfolio`)
+          </label>
+
+          {form.showOnPortfolio && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField
+                label="Public Summary"
+                error={fieldErrors.publicSummary}
+                className="sm:col-span-2"
+              >
+                <textarea
+                  rows={2}
+                  maxLength={600}
+                  value={form.publicSummary || ''}
+                  onChange={(e) => setForm({ ...form, publicSummary: e.target.value })}
+                  placeholder="Client-safe summary shown publicly (budgets & contacts stay hidden)"
+                  className="input-field"
+                />
+              </FormField>
+              <FormField label="Tech Stack (comma-separated)" error={fieldErrors.techStack}>
+                <input
+                  maxLength={300}
+                  value={form.techStack || ''}
+                  onChange={(e) => setForm({ ...form, techStack: e.target.value })}
+                  placeholder="React, TypeScript, Spring Boot, MSSQL"
+                  className="input-field"
+                />
+              </FormField>
+              <FormField label="Display Order" error={fieldErrors.displayOrder}>
+                <input
+                  type="number"
+                  min={0}
+                  value={form.displayOrder ?? 0}
+                  onChange={(e) => setForm({ ...form, displayOrder: Number(e.target.value) || 0 })}
+                  className="input-field"
+                />
+              </FormField>
+              <FormField label="Thumbnail URL" error={fieldErrors.thumbnailUrl}>
+                <input
+                  type="url"
+                  maxLength={500}
+                  value={form.thumbnailUrl || ''}
+                  onChange={(e) => setForm({ ...form, thumbnailUrl: e.target.value })}
+                  placeholder="https://.../cover.png"
+                  className="input-field"
+                />
+              </FormField>
+              <FormField label="Case Study URL" error={fieldErrors.caseStudyUrl}>
+                <input
+                  type="url"
+                  maxLength={500}
+                  value={form.caseStudyUrl || ''}
+                  onChange={(e) => setForm({ ...form, caseStudyUrl: e.target.value })}
+                  placeholder="https://..."
+                  className="input-field"
+                />
+              </FormField>
+            </div>
+          )}
+        </div>
 
         <div className="flex justify-end gap-2 sm:col-span-2">
           <Button type="button" variant="secondary" onClick={onClose}>

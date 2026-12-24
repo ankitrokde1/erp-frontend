@@ -32,8 +32,17 @@ export const invoicesApi = {
     unwrap(api.post('/invoices', payload)) as Promise<InvoiceResponse>,
   update: (id: number, payload: CreateInvoicePayload) =>
     unwrap(api.put(`/invoices/${id}`, payload)) as Promise<InvoiceResponse>,
-  list: (params?: { status?: InvoiceStatus; search?: string; page?: number; size?: number; sort?: string }) =>
-    unwrap(api.get('/invoices', { params })) as Promise<PageResponse<InvoiceResponse>>,
+  list: (params?: {
+    status?: InvoiceStatus;
+    clientId?: number;
+    projectId?: number;
+    fromDate?: string;
+    toDate?: string;
+    search?: string;
+    page?: number;
+    size?: number;
+    sort?: string;
+  }) => unwrap(api.get('/invoices', { params })) as Promise<PageResponse<InvoiceResponse>>,
   listByProject: (projectId: number, params?: { page?: number; size?: number; sort?: string }) =>
     unwrap(api.get(`/invoices/project/${projectId}`, { params })) as Promise<PageResponse<InvoiceResponse>>,
   getById: (id: number) => unwrap(api.get(`/invoices/${id}`)) as Promise<InvoiceResponse>,

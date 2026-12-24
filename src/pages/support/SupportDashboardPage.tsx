@@ -22,14 +22,15 @@ import {
 import { clientsApi } from '../../api/clients.api';
 import { hrApi } from '../../api/hr.api';
 import { leavesApi } from '../../api/leaves.api';
+import { meetingsApi } from '../../api/meetings.api';
 import { projectsApi } from '../../api/projects.api';
+import { supportApi } from '../../api/support.api';
 import { tasksApi } from '../../api/tasks.api';
 import { timesheetsApi } from '../../api/timesheets.api';
 import { QuickLogHoursModal } from '../../components/tasks/QuickLogHoursModal';
 import { TaskFormModal } from '../../components/tasks/TaskFormModal';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { DemoBadge } from '../../components/ui/DemoBadge';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorAlert } from '../../components/ui/ErrorAlert';
 import { KpiTile } from '../../components/ui/KpiTile';
@@ -39,8 +40,6 @@ import { useAuth } from '../../context/authContextValue';
 import { useToast } from '../../context/toastContextValue';
 import { useAllPages } from '../../hooks/useAllPages';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
-import { useWithSeedFallback } from '../../hooks/useWithSeedFallback';
-import { getSupportSlaSeed, getUpcomingMeetingsSeed } from '../../seed/devQaSupportSeed';
 import type { TaskPriority, TaskResponse, TaskStatus, WorkMode } from '../../types/erp';
 import { getLocalTodayIso } from '../../utils/date';
 import { formatDate, formatDateTime, parseApiError } from '../../utils/format';
@@ -115,13 +114,7 @@ export default function SupportDashboardPage() {
   const [editingTask, setEditingTask] = useState<TaskResponse | null>(null);
   const [logHoursTask, setLogHoursTask] = useState<TaskResponse | null>(null);
 
-  // Real API queries
-  const myTasksQuery = useAllPages(
-    ['tasks', 'my', 'all'],
-    (p, s) => tasksApi.listMy({ page: p, size: s }),
-    { staleTime: 30_000 },
-  );
-
+  // Real API queries (clients, timesheets, attendance, balance, holidays, announcements)
   const projectsQuery = useAllPages(
     ['projects', 'support-assigned-all'],
     (p, s) => projectsApi.list({ page: p, size: s }),
@@ -164,17 +157,29 @@ export default function SupportDashboardPage() {
     staleTime: 2 * 60_000,
   });
 
-  // Seed fallbacks (strictly registered in missingEndpoints.ts)
-  const slaSeedQuery = useWithSeedFallback({
-    endpointKey: 'SUPPORT_SLA_POLICIES',
-    queryKey: ['support', 'sla-policies'],
-    seedFn: getSupportSlaSeed,
+  // Real API queries (including team support queue via /tasks/qa-queue, SLA, and meetings)
+  const myTasksQuery = useAllPages(
+    ['tasks', 'my', 'all'],
+    (p, s) => tasksApi.listMy({ page: p, size: s }),
+    { staleTime: 30_000 },
+  );
+
+  const supportQueueQuery = useQuery({
+    queryKey: ['tasks', 'support-team-queue'],
+    queryFn: () => tasksApi.listQaQueue({ page: 0, size: 50 }),
+    staleTime: 30_000,
   });
 
-  const meetingsSeedQuery = useWithSeedFallback({
-    endpointKey: 'MEETINGS_UPCOMING',
-    queryKey: ['support', 'meetings-upcoming'],
-    seedFn: getUpcomingMeetingsSeed,
+  const slaPoliciesQuery = useQuery({
+    queryKey: ['support', 'sla-policies'],
+    queryFn: supportApi.getSlaPolicies,
+    staleTime: 60_000,
+  });
+
+  const meetingsQuery = useQuery({
+    queryKey: ['meetings', 'upcoming'],
+    queryFn: () => meetingsApi.listUpcoming(),
+    staleTime: 60_000,
   });
 
   // Mutations
@@ -235,8 +240,17 @@ export default function SupportDashboardPage() {
     onSettled: () => setUpdatingTaskId(null),
   });
 
-  // Derived real metrics
-  const allTasks = useMemo(() => myTasksQuery.data ?? [], [myTasksQuery.data]);
+  // Derived real metrics (merged myTasks + team support tickets deduped by ID)
+  const allTasks = useMemo(() => {
+    const map = new Map<number, TaskResponse>();
+    for (const t of myTasksQuery.data ?? []) map.set(t.id, t);
+    for (const t of supportQueueQuery.data?.content ?? []) {
+      if (t.taskType === 'SUPPORT_TICKET' && !map.has(t.id)) {
+        map.set(t.id, t);
+      }
+    }
+    return Array.from(map.values());
+  }, [myTasksQuery.data, supportQueueQuery.data?.content]);
   const allTickets = useMemo(() => {
     const priorityRank: Record<TaskPriority, number> = {
       CRITICAL: 0,
@@ -751,40 +765,53 @@ export default function SupportDashboardPage() {
 
         {/* Right Rail */}
         <aside className="space-y-5">
-          {/* Demo SLA Policy Targets */}
+          {/* Live SLA Policy Targets */}
           <section className="surface-card p-5">
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Timer className="h-4 w-4 text-brand-600" aria-hidden="true" />
                 <h2 className="font-display text-sm font-bold text-slate-900">SLA Policy Targets</h2>
               </div>
-              {slaSeedQuery.isSeed ? <DemoBadge /> : null}
             </div>
-            {slaSeedQuery.unavailable ? (
+            {slaPoliciesQuery.isLoading ? (
+              <SkeletonBlock className="h-28 w-full" />
+            ) : slaPoliciesQuery.isError ? (
+              <ErrorAlert
+                error={slaPoliciesQuery.error}
+                title="Unable to load SLA policies"
+                onRetry={() => void slaPoliciesQuery.refetch()}
+              />
+            ) : (slaPoliciesQuery.data ?? []).length === 0 ? (
               <p className="rounded-lg border border-dashed border-slate-200 p-3 text-xs text-slate-500">
-                SLA policy benchmarks are not available yet from the backend API.
+                No SLA policies configured.
               </p>
             ) : (
               <div className="space-y-2">
-                {(slaSeedQuery.data ?? []).map((sla) => (
-                  <div
-                    key={sla.priority}
-                    className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs"
-                  >
-                    <div>
-                      <p className="font-semibold text-slate-900">
-                        {formatEnumLabel(sla.priority)}
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        First response {sla.firstResponseMinutes}m • Resolve {sla.resolutionHours}h
-                      </p>
+                {(slaPoliciesQuery.data ?? []).map((sla) => {
+                  const pct = Math.round(sla.actualCompliancePercent);
+                  return (
+                    <div
+                      key={sla.id}
+                      className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs"
+                    >
+                      <div>
+                        <p className="font-semibold text-slate-900">
+                          {formatEnumLabel(sla.priority)}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          First response {sla.firstResponseMinutes}m • Resolve {sla.resolutionHours}h
+                          {sla.totalTickets > 0
+                            ? ` • ${sla.breachedTickets}/${sla.totalTickets} breached`
+                            : ''}
+                        </p>
+                      </div>
+                      <Badge
+                        value={pct >= sla.targetCompliancePercent ? 'ACTIVE' : 'PENDING'}
+                        label={`${pct}% SLA`}
+                      />
                     </div>
-                    <Badge
-                      value={sla.currentCompliancePct >= 95 ? 'ACTIVE' : 'PENDING'}
-                      label={`${sla.currentCompliancePct}% SLA`}
-                    />
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
@@ -818,30 +845,48 @@ export default function SupportDashboardPage() {
             </div>
           </section>
 
-          {/* Support Calls & Standups (Demo Seed) */}
+          {/* Live Upcoming Syncs (GET /api/v1/meetings/upcoming) */}
           <section className="surface-card p-5">
             <div className="mb-3 flex items-center justify-between gap-2">
               <h2 className="font-display text-sm font-bold text-slate-900">Upcoming Syncs</h2>
-              {meetingsSeedQuery.isSeed ? <DemoBadge /> : null}
             </div>
-            {meetingsSeedQuery.unavailable ? (
+            {meetingsQuery.isLoading ? (
+              <SkeletonBlock className="h-24 w-full" />
+            ) : meetingsQuery.isError ? (
+              <ErrorAlert
+                error={meetingsQuery.error}
+                title="Unable to load syncs"
+                onRetry={() => void meetingsQuery.refetch()}
+              />
+            ) : (meetingsQuery.data ?? []).length === 0 ? (
               <p className="rounded-lg border border-dashed border-slate-200 p-3 text-xs text-slate-500">
-                Calendar meetings are not available yet from the backend API.
+                No upcoming meetings scheduled.
               </p>
             ) : (
               <div className="space-y-2">
-                {(meetingsSeedQuery.data ?? []).map((m) => (
+                {(meetingsQuery.data ?? []).slice(0, 4).map((m) => (
                   <div
                     key={m.id}
                     className="rounded-lg border border-slate-200/80 bg-slate-50/60 p-2.5 text-xs"
                   >
                     <p className="font-semibold text-slate-900">{m.title}</p>
                     <p className="mt-0.5 text-[11px] text-slate-500">
-                      {formatDate(m.date)} • {m.timeRange}
+                      {formatDateTime(m.startTime)}
                     </p>
                     <p className="mt-0.5 text-[11px] text-slate-500">
-                      {m.organizer} • {m.channel}
+                      {m.organizerName}
+                      {m.projectName ? ` • ${m.projectName}` : ''}
                     </p>
+                    {m.meetingLink ? (
+                      <a
+                        href={m.meetingLink}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-1 inline-block text-[11px] font-semibold text-brand-700 hover:underline"
+                      >
+                        Join link
+                      </a>
+                    ) : null}
                   </div>
                 ))}
               </div>

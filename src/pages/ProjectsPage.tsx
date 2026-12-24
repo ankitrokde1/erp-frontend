@@ -45,12 +45,14 @@ export function ProjectsPage() {
   const [deleteTarget, setDeleteTarget] = useState<ProjectResponse | null>(null);
 
   const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['projects', { page, status, search: debouncedSearch }],
+    queryKey: ['projects', { page, status, clientId: clientFilter, billingType: billingFilter, search: debouncedSearch }],
     queryFn: () =>
       projectsApi.list({
         page,
         size: 20,
         status: status || undefined,
+        clientId: clientFilter || undefined,
+        billingType: billingFilter || undefined,
         search: debouncedSearch.trim() || undefined,
       }),
     placeholderData: keepPreviousData,
@@ -84,11 +86,7 @@ export function ProjectsPage() {
     setModalOpen(true);
   };
 
-  const filtered = (data?.content || []).filter((p) => {
-    if (billingFilter && p.billingType !== billingFilter) return false;
-    if (clientFilter && p.clientId !== clientFilter) return false;
-    return true;
-  });
+  const filtered = data?.content || [];
 
   return (
     <div className="space-y-5">
@@ -127,7 +125,6 @@ export function ProjectsPage() {
               {
                 key: 'billingType',
                 label: 'Billing Type',
-                pageOnly: true,
                 options: BILLING_TYPES.map((b) => ({ value: b, label: formatEnumLabel(b) })),
               },
               ...(canReadClients
@@ -135,7 +132,6 @@ export function ProjectsPage() {
                     {
                       key: 'clientId',
                       label: 'Client',
-                      pageOnly: true,
                       options: (clientsQuery.data || []).map((c) => ({
                         value: String(c.id),
                         label: `${c.clientCode} — ${c.companyName}`,

@@ -93,9 +93,14 @@ export function LeavesPage() {
   });
 
   const teamLeavesQuery = useQuery({
-    queryKey: ['leaves', 'team', teamPage, teamStatus],
+    queryKey: ['leaves', 'team', teamPage, teamStatus, leaveTypeFilter],
     queryFn: () =>
-      leavesApi.listAll({ page: teamPage, size: 20, status: teamStatus || undefined }),
+      leavesApi.listAll({
+        page: teamPage,
+        size: 20,
+        status: teamStatus || undefined,
+        leaveType: leaveTypeFilter || undefined,
+      }),
     enabled: tab === 'team' && canApprove,
   });
 
@@ -201,9 +206,7 @@ export function LeavesPage() {
   });
   const myPaged = paginateItems(myFiltered, myPage, 20);
 
-  const teamFiltered = (teamLeavesQuery.data?.content || []).filter(
-    (lr) => !leaveTypeFilter || lr.leaveType === leaveTypeFilter,
-  );
+  const teamFiltered = teamLeavesQuery.data?.content || [];
 
   return (
     <div className="space-y-5">
@@ -372,7 +375,6 @@ export function LeavesPage() {
                   {
                     key: 'leaveType',
                     label: 'Leave Type',
-                    pageOnly: true,
                     options: LEAVE_TYPES.map((t) => ({ value: t, label: t })),
                   },
                 ]}

@@ -1,6 +1,6 @@
 import { Suspense, lazy, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
   Clock,
@@ -40,20 +40,9 @@ import { useAllPages } from '../../hooks/useAllPages';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import type { PayrollResponse } from '../../types/erp';
 import { formatCurrency, parseApiError } from '../../utils/format';
-import { fetchAllPages, paginateItems } from '../../utils/pagination';
+import { paginateItems } from '../../utils/pagination';
 
 const PayrollCharts = lazy(() => import('../../components/charts/PayrollCharts'));
-
-function buildRecentMonths(endYear: number, endMonth: number, count: number) {
-  const result: { year: number; month: number; label: string }[] = [];
-  for (let i = count - 1; i >= 0; i -= 1) {
-    const dt = new Date(endYear, endMonth - 1 - i, 1);
-    const y = dt.getFullYear();
-    const m = dt.getMonth() + 1;
-    result.push({ year: y, month: m, label: `${MONTH_NAMES[m - 1]} ${String(y).slice(-2)}` });
-  }
-  return result;
-}
 
 export function PayrollPage() {
   const { hasAnyPermission, hasPermission, activeRole } = useAuth();
@@ -120,18 +109,12 @@ export function PayrollPage() {
     { enabled: tab === 'all' && canReadAll, staleTime: 60_000 },
   );
 
-  // Last 6 months Payroll Cost Trend (cached per month)
-  const trendPeriods = useMemo(() => buildRecentMonths(dashYear, dashMonth, 6), [dashYear, dashMonth]);
-  const trendQueries = useQueries({
-    queries: trendPeriods.map((tp) => ({
-      queryKey: ['hr', 'payroll', 'month-full', tp.year, tp.month],
-      queryFn: () =>
-        fetchAllPages((p, s) =>
-          hrApi.listAllPayrolls({ year: tp.year, month: tp.month, page: p, size: s }),
-        ),
-      enabled: tab === 'all' && canReadAll,
-      staleTime: 300_000,
-    })),
+  // Server-computed 6-month Payroll Cost Summary (GET /api/v1/hr/payroll/summary)
+  const payrollSummaryQuery = useQuery({
+    queryKey: ['hr', 'payroll', 'summary', dashYear, dashMonth],
+    queryFn: () => hrApi.getPayrollSummary({ year: dashYear, month: dashMonth, months: 6 }),
+    enabled: tab === 'all' && canReadAll,
+    staleTime: 60_000,
   });
 
   // Server-paginated slips table query (supports backend year + month when both provided)
@@ -235,27 +218,20 @@ export function PayrollPage() {
 
   const trendData: PayrollTrendPoint[] = useMemo(
     () =>
-      trendPeriods.map((tp, idx) => {
-        const list = trendQueries[idx]?.data || [];
-        let gross = 0;
-        let deductions = 0;
-        let net = 0;
-        for (const s of list) {
-          gross += s.grossSalary;
-          deductions += s.pfDeduction + s.professionalTax + s.unpaidLeaveDeduction;
-          net += s.netSalary;
-        }
+      (payrollSummaryQuery.data?.monthlyTrend ?? []).map((pt) => {
+        const gross = Number(pt.totalGrossSalary) || 0;
+        const net = Number(pt.totalNetSalary) || 0;
         return {
-          period: tp.label,
+          period: `${MONTH_NAMES[(pt.month || 1) - 1]} ${String(pt.year).slice(-2)}`,
           gross,
-          deductions,
+          deductions: Math.max(0, Number((gross - net).toFixed(2))),
           net,
-          slips: list.length,
+          slips: pt.slipCount,
         };
       }),
-    [trendPeriods, trendQueries],
+    [payrollSummaryQuery.data?.monthlyTrend],
   );
-  const trendLoading = trendQueries.some((q) => q.isLoading);
+  const trendLoading = payrollSummaryQuery.isLoading;
 
   const cycleSteps: CycleStep[] =
     dashSummary.totalSlips === 0
@@ -606,6 +582,8 @@ export function PayrollPage() {
               generatedCount={dashSummary.generatedCount}
               paidCount={dashSummary.paidCount}
               monthLabel={dashMonthLabel}
+              byBranch={payrollSummaryQuery.data?.byBranch}
+              byDepartment={payrollSummaryQuery.data?.byDepartment}
             />
           </Suspense>
         </div>

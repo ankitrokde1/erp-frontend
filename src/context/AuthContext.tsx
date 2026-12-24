@@ -6,10 +6,10 @@ import React, {
   useState,
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { authApi, type LoginPayload } from '../api/auth.api';
+import { authApi, type LoginPayload, type VerifyOtpPayload } from '../api/auth.api';
 import { registerSessionExpiredHandler } from '../api/client';
 import { useToast } from './toastContextValue';
-import { AuthContext, type AuthContextValue } from './authContextValue';
+import { AuthContext, type AuthContextValue, type LoginResult } from './authContextValue';
 import {
   SYSTEM_ROLES,
   SYSTEM_ROLE_PERMISSIONS,
@@ -117,18 +117,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
+  const completeAuthenticatedSession = useCallback(async (): Promise<UserResponse> => {
+    const profile = await authApi.me();
+    const defaultRole = resolveDefaultWorkspaceRole(profile.roles);
+    setUser(profile);
+    setSelectedRole(defaultRole);
+    window.sessionStorage.setItem(ACTIVE_ROLE_STORAGE_KEY, defaultRole);
+    queryClient.clear();
+    return profile;
+  }, [queryClient]);
+
   const login = useCallback(
-    async (payload: LoginPayload): Promise<UserResponse> => {
-      await authApi.login(payload);
-      const profile = await authApi.me();
-      const defaultRole = resolveDefaultWorkspaceRole(profile.roles);
-      setUser(profile);
-      setSelectedRole(defaultRole);
-      window.sessionStorage.setItem(ACTIVE_ROLE_STORAGE_KEY, defaultRole);
-      queryClient.clear();
-      return profile;
+    async (payload: LoginPayload): Promise<LoginResult> => {
+      const authRes = await authApi.login(payload);
+      if (authRes.otpRequired && authRes.challengeToken) {
+        setUser(null);
+        setSelectedRole(null);
+        window.sessionStorage.removeItem(ACTIVE_ROLE_STORAGE_KEY);
+        return {
+          otpRequired: true,
+          challengeToken: authRes.challengeToken,
+          otpExpiresInSeconds: authRes.otpExpiresInSeconds ?? 300,
+          maskedEmail: authRes.maskedEmail ?? 'your registered email',
+        };
+      }
+      const profile = await completeAuthenticatedSession();
+      return { otpRequired: false, user: profile };
     },
-    [queryClient],
+    [completeAuthenticatedSession],
+  );
+
+  const verifyOtp = useCallback(
+    async (payload: VerifyOtpPayload): Promise<UserResponse> => {
+      await authApi.verifyOtp(payload);
+      return completeAuthenticatedSession();
+    },
+    [completeAuthenticatedSession],
   );
 
   const logout = useCallback(async () => {
@@ -176,6 +200,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isRolePreview,
       setActiveRole,
       login,
+      verifyOtp,
       logout,
       clearSession,
       refreshProfile,
@@ -191,6 +216,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isRolePreview,
       setActiveRole,
       login,
+      verifyOtp,
       logout,
       clearSession,
       refreshProfile,
