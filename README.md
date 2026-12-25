@@ -1,6 +1,6 @@
-# ERP Portal — Frontend
+# Brave studio Lab — Frontend
 
-Modern React + TypeScript web portal for the **Veridoxa ERP** backend REST API (`http://localhost:8080/api/v1`).
+Modern React + TypeScript web portal for the **Brave studio Lab** backend REST API (`http://localhost:8080/api/v1`).
 
 ---
 

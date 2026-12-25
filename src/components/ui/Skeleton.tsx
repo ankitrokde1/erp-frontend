@@ -7,12 +7,13 @@ export function SkeletonBlock({ className = '' }: { className?: string }) {
   );
 }
 
-export function SkeletonKpiGrid({ count = 4 }: { count?: number }) {
+export function SkeletonKpiGrid({ count = 4, columns = 4 }: { count?: number; columns?: 3 | 4 }) {
+  const gridCols = columns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4';
   return (
     <div
       aria-busy="true"
       aria-label="Loading metrics"
-      className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
+      className={`grid gap-4 sm:grid-cols-2 ${gridCols}`}
     >
       {Array.from({ length: count }).map((_, idx) => (
         <div key={idx} className="surface-card p-5">

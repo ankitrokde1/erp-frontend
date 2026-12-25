@@ -204,7 +204,7 @@ export function AppLayout() {
               className="font-display truncate text-base font-bold tracking-tight"
               style={{ color: 'var(--sidebar-brand-text)' }}
             >
-              Veridoxa ERP
+              Brave studio Lab
             </div>
             <div className="truncate text-[11px]" style={{ color: 'var(--sidebar-muted)' }}>
               {roleTheme.themeName}
@@ -216,15 +216,15 @@ export function AppLayout() {
             onClick={() => {
               if (isIconRailMode) setRailExpandedByClick((prev) => !prev);
             }}
-            aria-label={isIconRailMode ? 'Expand sidebar rail' : 'Veridoxa ERP'}
+            aria-label={isIconRailMode ? 'Expand sidebar rail' : 'Brave studio Lab'}
             className="flex h-9 w-9 items-center justify-center rounded-xl font-display text-sm font-bold focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
             style={{
               backgroundColor: 'var(--sidebar-active-bg)',
               color: 'var(--sidebar-active-text)',
             }}
-            title={isIconRailMode ? 'Click to pin sidebar open' : 'Veridoxa ERP'}
+            title={isIconRailMode ? 'Click to pin sidebar open' : 'Brave studio Lab'}
           >
-            V
+            B
           </button>
         )}
 

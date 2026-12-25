@@ -200,10 +200,10 @@ export function LoginPage() {
 
         <div className="relative z-10 flex items-center gap-2.5">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/95 font-display text-sm font-extrabold text-[#23153D] shadow-sm">
-            V
+            B
           </div>
           <span className="font-display text-sm font-bold tracking-wide text-white/95 drop-shadow-sm">
-            Veridoxa ERP
+            Brave studio Lab
           </span>
         </div>
 
@@ -418,7 +418,7 @@ export function LoginPage() {
               </form>
 
               <p className="mt-6 text-xs text-slate-500">
-                New to Veridoxa?{' '}
+                New to Brave studio Lab?{' '}
                 <span className="font-semibold text-slate-700">
                   Contact your HR or System Admin for onboarding.
                 </span>
