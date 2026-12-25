@@ -54,7 +54,10 @@ api.interceptors.response.use(
       if (isRefreshing) {
         return new Promise<void>((resolve, reject) => {
           pendingQueue.push({ resolve, reject });
-        }).then(() => api(originalRequest));
+        }).then(
+          () => api(originalRequest),
+          () => Promise.reject(error),
+        );
       }
 
       originalRequest._retry = true;
@@ -67,7 +70,7 @@ api.interceptors.response.use(
       } catch (refreshError) {
         flushQueue(refreshError);
         onSessionExpired?.();
-        return Promise.reject(refreshError);
+        return Promise.reject(error);
       } finally {
         isRefreshing = false;
       }

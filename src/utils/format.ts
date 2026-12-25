@@ -4,6 +4,7 @@ import type { ApiResponse } from '../types/erp';
 export interface ParsedApiError {
   status?: number;
   message: string;
+  baseMessage?: string;
   fieldErrors?: Record<string, string>;
   retryAfter?: string;
 }
@@ -61,7 +62,7 @@ export function parseApiError(err: unknown): ParsedApiError {
           : ` Retry after ${retryAfter}.`
         : '';
       const msg = `${baseMsg}${retryMessage}`;
-      return { status, message: msg, retryAfter };
+      return { status, message: msg, baseMessage: baseMsg, retryAfter };
     }
 
     if (body) {

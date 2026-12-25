@@ -41,6 +41,17 @@ function formatCountdown(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function getRetryAfterSeconds(retryAfter?: string): number | null {
+  if (!retryAfter?.trim()) return null;
+
+  const seconds = Number(retryAfter);
+  if (Number.isFinite(seconds)) return Math.max(0, Math.ceil(seconds));
+
+  const retryAt = Date.parse(retryAfter);
+  if (Number.isNaN(retryAt)) return null;
+  return Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
+}
+
 export function LoginPage() {
   const { isAuthenticated, login, verifyOtp } = useAuth();
   const { showToast } = useToast();
@@ -51,6 +62,7 @@ export function LoginPage() {
   const [rememberMe, setRememberMe] = useState(Boolean(savedEmail));
   const [showPassword, setShowPassword] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [rateLimitSeconds, setRateLimitSeconds] = useState<number | null>(null);
   const [otpChallenge, setOtpChallenge] = useState<OtpChallengeState | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [resendingOtp, setResendingOtp] = useState(false);
@@ -77,12 +89,34 @@ export function LoginPage() {
     return () => window.clearInterval(timer);
   }, [otpChallenge]);
 
+  useEffect(() => {
+    if (rateLimitSeconds === null || rateLimitSeconds === 0) return;
+    const timer = window.setTimeout(() => {
+      setRateLimitSeconds((remaining) =>
+        remaining === null ? null : Math.max(0, remaining - 1),
+      );
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [rateLimitSeconds]);
+
+  const isRateLimited = rateLimitSeconds !== null && rateLimitSeconds > 0;
+  const visibleServerError = rateLimitSeconds === 0 ? null : serverError;
+
   if (isAuthenticated) {
     return <Navigate to="/dashboard" replace />;
   }
 
+  const handleAuthError = (err: unknown) => {
+    const parsed = parseApiError(err);
+    const retrySeconds = parsed.status === 429 ? getRetryAfterSeconds(parsed.retryAfter) : null;
+    setRateLimitSeconds(retrySeconds && retrySeconds > 0 ? retrySeconds : null);
+    setServerError(parsed.status === 429 ? parsed.baseMessage || parsed.message : parsed.message);
+  };
+
   const onSubmit = async (values: LoginFormValues) => {
+    if (isRateLimited) return;
     setServerError(null);
+    setRateLimitSeconds(null);
     const trimmedEmail = values.email.trim();
     if (rememberMe) {
       window.localStorage.setItem(REMEMBERED_EMAIL_KEY, trimmedEmail);
@@ -106,13 +140,14 @@ export function LoginPage() {
       showToast('Welcome back!', 'success');
       navigate('/dashboard', { replace: true });
     } catch (err) {
-      setServerError(parseApiError(err).message);
+      handleAuthError(err);
     }
   };
 
   const onVerifyOtp = async (values: OtpFormValues) => {
-    if (!otpChallenge) return;
+    if (!otpChallenge || isRateLimited) return;
     setServerError(null);
+    setRateLimitSeconds(null);
     try {
       await verifyOtp({
         challengeToken: otpChallenge.challengeToken,
@@ -121,14 +156,15 @@ export function LoginPage() {
       showToast('OTP verified. Welcome back!', 'success');
       navigate('/dashboard', { replace: true });
     } catch (err) {
-      setServerError(parseApiError(err).message);
+      handleAuthError(err);
     }
   };
 
   const handleResendOtp = async () => {
-    if (!otpChallenge || resendingOtp) return;
+    if (!otpChallenge || resendingOtp || isRateLimited) return;
     setResendingOtp(true);
     setServerError(null);
+    setRateLimitSeconds(null);
     try {
       const result = await login(otpChallenge.credentials);
       if (result.otpRequired) {
@@ -144,7 +180,7 @@ export function LoginPage() {
         navigate('/dashboard', { replace: true });
       }
     } catch (err) {
-      setServerError(parseApiError(err).message);
+      handleAuthError(err);
     } finally {
       setResendingOtp(false);
     }
@@ -263,12 +299,21 @@ export function LoginPage() {
                 </span>
               </div>
 
-              {serverError && (
+              {visibleServerError && (
                 <div
                   role="alert"
                   className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
                 >
-                  {serverError}
+                  {visibleServerError}
+                  {isRateLimited && rateLimitSeconds !== null && (
+                    <p className="mt-1" aria-live="polite">
+                      You can try again in{' '}
+                      <span className="font-mono font-bold">
+                        {formatCountdown(rateLimitSeconds)}
+                      </span>
+                      .
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -298,7 +343,11 @@ export function LoginPage() {
 
                 <Button
                   type="submit"
-                  disabled={otpForm.formState.isSubmitting || secondsLeft === 0}
+                  disabled={
+                    otpForm.formState.isSubmitting ||
+                    secondsLeft === 0 ||
+                    isRateLimited
+                  }
                   className="h-11 w-full rounded-md bg-[#925FE2] text-sm font-semibold text-white shadow-sm hover:bg-[#7A44D1]"
                 >
                   {otpForm.formState.isSubmitting ? 'Verifying...' : 'Verify & Sign In'}
@@ -309,7 +358,7 @@ export function LoginPage() {
                     type="button"
                     onClick={() => {
                       setOtpChallenge(null);
-                      setServerError(null);
+                      if (!isRateLimited) setServerError(null);
                     }}
                     className="inline-flex items-center gap-1 font-semibold text-slate-600 hover:text-slate-900"
                   >
@@ -319,7 +368,7 @@ export function LoginPage() {
 
                   <button
                     type="button"
-                    disabled={resendingOtp}
+                    disabled={resendingOtp || isRateLimited}
                     onClick={handleResendOtp}
                     className="inline-flex items-center gap-1 font-semibold text-[#6E3CC5] hover:underline disabled:opacity-50"
                   >
@@ -341,12 +390,21 @@ export function LoginPage() {
                 Welcome back! Please login to your account.
               </p>
 
-              {serverError && (
+              {visibleServerError && (
                 <div
                   role="alert"
                   className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
                 >
-                  {serverError}
+                  {visibleServerError}
+                  {isRateLimited && rateLimitSeconds !== null && (
+                    <p className="mt-1" aria-live="polite">
+                      You can try again in{' '}
+                      <span className="font-mono font-bold">
+                        {formatCountdown(rateLimitSeconds)}
+                      </span>
+                      .
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -410,7 +468,7 @@ export function LoginPage() {
 
                 <Button
                   type="submit"
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isRateLimited}
                   className="mt-2 h-11 w-full rounded-md bg-[#925FE2] text-sm font-semibold text-white shadow-sm hover:bg-[#7A44D1]"
                 >
                   {isSubmitting ? 'Signing in...' : 'Login'}
