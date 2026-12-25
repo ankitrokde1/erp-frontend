@@ -45,7 +45,15 @@ export function ProfilePage() {
   const phoneMutation = useMutation({
     mutationFn: (phone: string) => authApi.updateMe({ phone: phone.trim() || undefined }),
     onSuccess: async () => {
-      await refreshProfile();
+      try {
+        await refreshProfile();
+      } catch (err) {
+        showToast(
+          `Contact phone was saved, but the profile could not be refreshed: ${parseApiError(err).message}`,
+          'error',
+        );
+        return;
+      }
       setEditingPhone(false);
       showToast('Contact phone updated.', 'success');
     },

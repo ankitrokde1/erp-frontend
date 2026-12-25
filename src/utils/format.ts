@@ -8,23 +8,78 @@ export interface ParsedApiError {
   retryAfter?: string;
 }
 
+function getStatusMessage(status?: number): string | undefined {
+  switch (status) {
+    case 400:
+      return 'The request is invalid. Please check the information and try again.';
+    case 401:
+      return 'Authentication failed. Please sign in again.';
+    case 403:
+      return 'You do not have permission to perform this action.';
+    case 404:
+      return 'The requested resource was not found.';
+    case 409:
+      return 'This request conflicts with the current data. Please refresh and try again.';
+    case 422:
+      return 'The submitted information could not be processed.';
+    case 429:
+      return 'Too many requests. Please wait a moment before trying again.';
+    case 500:
+    case 502:
+    case 503:
+    case 504:
+      return 'The server is temporarily unavailable. Please try again later.';
+    default:
+      return status ? `The request failed (HTTP ${status}).` : undefined;
+  }
+}
+
 export function parseApiError(err: unknown): ParsedApiError {
   if (axios.isAxiosError(err)) {
     const status = err.response?.status;
-    const body = err.response?.data as ApiResponse<unknown> | undefined;
+    const responseBody: unknown = err.response?.data;
+    const body =
+      responseBody && typeof responseBody === 'object' && !Array.isArray(responseBody)
+        ? (responseBody as Partial<ApiResponse<unknown>>)
+        : undefined;
+    const bodyMessage =
+      typeof responseBody === 'string'
+        ? responseBody.trim()
+        : typeof body?.message === 'string' && body.message.trim()
+          ? body.message.trim()
+          : typeof body?.error === 'string' && body.error.trim()
+            ? body.error.trim()
+            : undefined;
     const retryAfter = err.response?.headers?.['retry-after'] as string | undefined;
+
+    if (status === 429) {
+      const baseMsg =
+        bodyMessage || getStatusMessage(status) || 'Too many requests. Please try again later.';
+      const retryMessage = retryAfter
+        ? Number.isFinite(Number(retryAfter))
+          ? ` Retry after ${retryAfter} seconds.`
+          : ` Retry after ${retryAfter}.`
+        : '';
+      const msg = `${baseMsg}${retryMessage}`;
+      return { status, message: msg, retryAfter };
+    }
 
     if (body) {
       const fieldErrors =
         status === 400 && body.data && typeof body.data === 'object' && !Array.isArray(body.data)
           ? (body.data as Record<string, string>)
           : undefined;
-      const baseMsg = body.message || err.message || 'Request failed';
-      const msg =
-        status === 429 && retryAfter
-          ? `${baseMsg} (Retry after ${retryAfter}s)`
-          : baseMsg;
-      return { status, message: msg, fieldErrors, retryAfter };
+      const baseMsg = bodyMessage || getStatusMessage(status) || err.message || 'Request failed';
+      return { status, message: baseMsg, fieldErrors, retryAfter };
+    }
+    if (bodyMessage) {
+      return { status, message: bodyMessage, retryAfter };
+    }
+    if (status) {
+      return { status, message: getStatusMessage(status) || err.message, retryAfter };
+    }
+    if (err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT') {
+      return { message: 'The request timed out. Please try again.' };
     }
     if (err.code === 'ERR_NETWORK') {
       return {

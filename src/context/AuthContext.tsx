@@ -18,6 +18,7 @@ import {
   type WorkspaceRole,
 } from '../constants/roles';
 import type { UserResponse } from '../types/erp';
+import { parseApiError } from '../utils/format';
 
 const ACTIVE_ROLE_STORAGE_KEY = 'veridoxa_active_workspace_role';
 
@@ -45,12 +46,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [queryClient]);
 
   const refreshProfile = useCallback(async () => {
-    try {
-      const profile = await authApi.me();
-      setUser(profile);
-    } catch {
-      setUser(null);
-    }
+    const profile = await authApi.me();
+    setUser(profile);
   }, []);
 
   useEffect(() => {
@@ -69,8 +66,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .then((profile) => {
         if (active) setUser(profile);
       })
-      .catch(() => {
-        if (active) setUser(null);
+      .catch((err: unknown) => {
+        if (!active) return;
+        setUser(null);
+        const parsed = parseApiError(err);
+        if (parsed.status !== 401) showToast(parsed.message, 'error');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -78,7 +78,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [showToast]);
 
   const isSuperAdminAccount = !!user?.roles.includes('ROLE_SUPER_ADMIN');
   const isRolePreviewEnabled = import.meta.env.VITE_ENABLE_ROLE_PREVIEW === 'true';

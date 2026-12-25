@@ -79,5 +79,8 @@ api.interceptors.response.use(
 
 export async function unwrap<T>(promise: Promise<{ data: ApiResponse<T> }>): Promise<T> {
   const res = await promise;
+  if (!res.data.success) {
+    throw new Error(res.data.message || `The request failed (HTTP ${res.data.status}).`);
+  }
   return res.data.data;
 }
